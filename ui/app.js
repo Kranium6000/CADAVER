@@ -35,7 +35,32 @@ const scene = new T.Scene(),
   renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true }),
   target = new V(),
   key = new T.DirectionalLight(0xfff5ec, 2.1),
-  grid = new T.GridHelper(1000, 100, 0x999999, 0x757575);
+  grid = new T.Mesh(
+    new T.PlaneGeometry(20000, 20000),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      vertexShader: `
+    varying vec2 mm;
+    void main(){mm=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}
+  `,
+      fragmentShader: `
+    varying vec2 mm;
+    float lines(float stepMM,float width){
+      vec2 uv=mm/stepMM;
+      vec2 px=max(fwidth(uv),vec2(.000001));
+      vec2 dist=abs(fract(uv+0.5)-0.5)/px;
+      vec2 coverage=(1.0-smoothstep(vec2(0.),vec2(width),dist))*(1.0-smoothstep(vec2(.12),vec2(.33),px));
+      return max(coverage.x,coverage.y);
+    }
+    void main(){
+      float alpha=max(.23*lines(10.,1.05),.37*lines(50.,1.25));
+      gl_FragColor=vec4(.73,.74,.77,alpha);
+    }
+  `,
+    }),
+  );
 renderer.localClippingEnabled = true;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -43,12 +68,10 @@ key.castShadow = true;
 key.shadow.mapSize.set(2048, 2048);
 key.shadow.normalBias = 0.18;
 key.shadow.bias = -0.0002;
-grid.rotation.x = Math.PI / 2;
-grid.material.transparent = true;
-grid.material.opacity = 0.29;
+grid.renderOrder = 2;
 const floor = new T.Mesh(
   new T.PlaneGeometry(2000, 2000),
-  new T.ShadowMaterial({ opacity: 0.38 }),
+  new T.ShadowMaterial({ opacity: 0.38, depthWrite: false }),
 );
 floor.receiveShadow = true;
 const fill = new T.DirectionalLight(0xe4eeff, 1.3);
@@ -132,26 +155,29 @@ function draw() {
       -Math.cos(yaw) * Math.cos(pitch),
       Math.sin(pitch),
     );
+  // Scale the near plane with the eye distance to keep thin walls distinct.
+  const distance = ortho ? size * 3 : d * 1.54;
+  const near = distance * 0.005;
+  const far =
+    distance * 5 + size * 5 + (box ? box.getSize(new V()).length() : 0);
   camera = ortho
     ? new T.OrthographicCamera(
         (-d * a) / 2,
         (d * a) / 2,
         d / 2,
         -d / 2,
-        0.01,
-        size * 100,
+        near,
+        far,
       )
-    : new T.PerspectiveCamera(36, a, 0.01, size * 100);
-  camera.position
-    .copy(target)
-    .addScaledVector(dir, ortho ? size * 3 : d * 1.54);
+    : new T.PerspectiveCamera(36, a, near, far);
+  camera.position.copy(target).addScaledVector(dir, distance);
   camera.up.set(0, 0, 1);
   camera.lookAt(target);
   cc.position.copy(dir).multiplyScalar(3);
   cc.up.copy(camera.up);
   cc.lookAt(0, 0, 0);
   floor.visible = $("grid").checked && pitch > 0;
-  grid.visible = $("grid").checked;
+  grid.visible = floor.visible;
   renderer.render(scene, camera);
   cr.render(cs, cc);
 }
@@ -339,7 +365,7 @@ function display(buff, reset) {
   );
   mesh.castShadow = mesh.receiveShadow = true;
   scene.add(mesh);
-  grid.position.set(center.x, center.y, box.min.z - 0.08);
+  grid.position.set(0, 0, box.min.z - 0.08);
   floor.position.copy(grid.position);
   floor.position.z -= 0.01;
   const span = dims.length();

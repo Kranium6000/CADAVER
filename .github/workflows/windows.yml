@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.2 after tests
+        description: Publish v0.1.3 after tests
         type: boolean
         default: true
   push:
@@ -52,10 +52,10 @@ jobs:
           if ($p.ExitCode -ne 0) { throw 'Installed app self-test failed' }
           $hash = (Get-FileHash CADAVER-Setup.exe).Hash.ToLower()
           "$hash  CADAVER-Setup.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
-      - name: Publish v0.1.2 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v0.1.2')
+      - name: Publish v0.1.3 once
+        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v0.1.3')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.1.2 CADAVER-Setup.exe SHA256SUMS.txt --title 'CADAVER v0.1.2' --target "$env:GITHUB_SHA" --notes-file releases/v0.1.2.md
+          gh release create v0.1.3 CADAVER-Setup.exe SHA256SUMS.txt --title 'CADAVER v0.1.3' --target "$env:GITHUB_SHA" --notes-file releases/v0.1.3.md
