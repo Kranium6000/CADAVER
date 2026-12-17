@@ -76,12 +76,17 @@ impl Project {
                     self.path.clone()
                 };
                 let code = fs::read_to_string(&p)?;
-                self.path = p;
-                let presets: Value = if self.side().exists() {
-                    serde_json::from_slice(&fs::read(self.side())?)?
+                let side = p.with_extension("cadaver.json");
+                let presets: Value = if side.exists() {
+                    serde_json::from_slice(&fs::read(side)?)?
                 } else {
                     json!({})
                 };
+                if !presets.is_object() {
+                    return Err("Invalid variant file".into());
+                }
+                self.path = p;
+                self.last = None;
                 Ok(serde_json::to_vec(
                     &json!({"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"variants":presets}),
                 )?)
@@ -204,6 +209,32 @@ fn main() -> Result<()> {
         path: std::path::absolute(path)?,
         last: None,
     };
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
+        project.path = home().join("Tray.scad");
+        let init: Value = serde_json::from_slice(&project.api("init", Value::Null)?)?;
+        for part in ["Tray", "Lid"] {
+            let bytes = project.api(
+                "render",
+                json!({"code":init["code"],"params":{"part":part,"width":135}}),
+            )?;
+            if !check(&bytes)?.is_empty() {
+                return Err("Sample mesh failed checks".into());
+            }
+            let mut min = f32::INFINITY;
+            let mut max = f32::NEG_INFINITY;
+            for t in bytes[84..].chunks_exact(50) {
+                for v in t[12..48].chunks_exact(12) {
+                    let x = f32::from_le_bytes(v[..4].try_into()?);
+                    min = min.min(x);
+                    max = max.max(x);
+                }
+            }
+            if (max - min - 135.).abs() > 0.01 {
+                return Err("Unexpected sample width".into());
+            }
+        }
+        return Ok(());
+    }
     let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let host = server.server_addr().to_string();
     let token = nonce();
