@@ -85,7 +85,7 @@ const cube = new T.Mesh(
       "#767274",
     ][i];
     c.fillRect(0, 0, 128, 128);
-    c.strokeStyle = "#ff613a";
+    c.strokeStyle = "#ff352d";
     c.lineWidth = 5;
     c.strokeRect(0, 0, 128, 128);
     c.fillStyle = "white";
@@ -194,7 +194,7 @@ canvas.onpointerdown = (e) => {
     if (points.length === 2) {
       line = new T.Line(
         new T.BufferGeometry().setFromPoints(points),
-        new T.LineBasicMaterial({ color: 0xff491c, depthTest: false }),
+        new T.LineBasicMaterial({ color: 0xff352d, depthTest: false }),
       );
       line.renderOrder = 10;
       scene.add(line);
