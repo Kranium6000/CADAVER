@@ -1,0 +1,34 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**','ui/**','Cargo.*','setup.nsi','*.ico','*.scad']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-save three@0.160.1
+          Copy-Item node_modules/three/build/three.min.js ui/
+          Copy-Item node_modules/three/LICENSE Three-LICENSE.txt
+          Invoke-WebRequest https://files.openscad.org/OpenSCAD-2021.01-x86-64.zip -OutFile scad.zip
+          if ((Get-FileHash scad.zip).Hash -ne 'fb0caabf5bbc89f8f2f80c10b79ae64d697aaff6efd58b2756f5d6270edb7ba7') { throw 'Checksum mismatch' }
+          Expand-Archive scad.zip .
+          cargo test --locked
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --locked --release
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item target/release/cadaver.exe .
+          if (!(Test-Path 'C:/Program Files (x86)/NSIS/makensis.exe')) { choco install nsis -y }
+          & 'C:/Program Files (x86)/NSIS/makensis.exe' setup.nsi
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CADAVER-Windows-x64
+          path: CADAVER-Setup.exe
+          if-no-files-found: error
