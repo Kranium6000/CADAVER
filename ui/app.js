@@ -19,6 +19,7 @@ $("msg").onclick = () => alert($("msg").title);
 const headers = { "X-Cadaver": location.hash.slice(1) };
 async function watchWindow() {
   headers["X-Window"] = crypto.randomUUID();
+  document.title = "CADAVER [" + headers["X-Window"].slice(0, 8) + "]";
   try {
     const response = await fetch("/watch", { method: "POST", headers });
     if (!response.ok) return;
@@ -826,7 +827,19 @@ async function load(route) {
   variants();
   controls();
 }
-$("open").onclick = () => load("open");
+async function fileAction(action) {
+  const buttons = ["open", "export", "slicer"].map($);
+  if (buttons.some((b) => b.disabled)) return;
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    await action();
+  } catch (error) {
+    msg(error.message);
+  } finally {
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+$("open").onclick = () => fileAction(() => load("open"));
 $("tool").onclick = () => {
   $("source").hidden = true;
   $("tools").hidden = !$("tools").hidden;
@@ -842,42 +855,39 @@ $("apply").onclick = () => {
   controls();
   $("source").hidden = true;
 };
-$("export").onclick = async () => {
+async function exportModel() {
   let list = parts.length
     ? parts.filter((p) => p.checked).map((p) => p.value)
     : [null];
   if (!list.length) return msg("Select a part");
-  $("export").disabled = true;
-  try {
-    const code = project.code,
-      base =
-        project.name + ($("variant").value ? "-" + $("variant").value : ""),
-      snapshot = { ...params };
-    for (let part of list) {
-      msg("Rendering full resolution…");
-      let payload = {
-        code,
-        params: { ...snapshot, ...(part ? { part } : {}) },
-        name:
-          (base + (part ? "-" + part : "")).replace(/[\\/:*?"<>|]/g, "_") +
-          ".stl",
-      };
-      let r = await api("export", payload);
-      if (r.warning) {
-        if (!confirm(r.warning + " Export anyway?")) return msg("Cancelled");
-        r = await api("export", { ...payload, accept: true });
-      }
-      msg("Saved " + r.saved);
-      $("slicer").hidden = false;
+
+  const code = project.code,
+    base = project.name + ($("variant").value ? "-" + $("variant").value : ""),
+    snapshot = { ...params };
+  for (let part of list) {
+    msg("Rendering full resolution…");
+    let payload = {
+      code,
+      params: { ...snapshot, ...(part ? { part } : {}) },
+      name:
+        (base + (part ? "-" + part : "")).replace(/[\\/:*?"<>|]/g, "_") +
+        ".stl",
+    };
+    let r = await api("export", payload);
+    if (r.warning) {
+      if (!confirm(r.warning + " Export anyway?")) return msg("Cancelled");
+      r = await api("export", { ...payload, accept: true });
     }
-  } finally {
-    $("export").disabled = false;
+    msg("Saved " + r.saved);
+    $("slicer").hidden = false;
   }
-};
+}
+$("export").onclick = () => fileAction(exportModel);
 $("slicer").title =
   "Choose the slicer executable on first use. Shift-click to change.";
-$("slicer").onclick = async (e) => {
-  await api("slicer", { change: e.shiftKey });
-  msg("Sent to slicer");
-};
+$("slicer").onclick = (e) =>
+  fileAction(async () => {
+    await api("slicer", { change: e.shiftKey });
+    msg("Sent to slicer");
+  });
 load("init");

@@ -35,31 +35,16 @@ fn nonce() -> String {
         RandomState::new().build_hasher().finish()
     )
 }
-fn dialog(kind: &str, name: &str) -> Result<PathBuf> {
-    let script = r#"
- $ErrorActionPreference='Stop'
- [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
- Add-Type -AssemblyName System.Windows.Forms
- $owner=New-Object Windows.Forms.Form
- $owner.TopMost=$true
- if($env:CAD_KIND -eq 'save'){$d=New-Object Windows.Forms.SaveFileDialog;$d.Filter='STL (*.stl)|*.stl';$d.FileName=$env:CAD_NAME;$d.DefaultExt='stl'}
- else{$d=New-Object Windows.Forms.OpenFileDialog;if($env:CAD_KIND -eq 'slicer'){$d.Filter='Anycubic Slicer Next (*.exe)|*.exe'}else{$d.Filter='OpenSCAD (*.scad)|*.scad'}}
- if($d.ShowDialog($owner) -eq 'OK'){[Console]::Write($d.FileName)}
- "#;
-    let out = command("powershell.exe")
-        .args(["-NoProfile", "-STA", "-Command", script])
-        .env("CAD_NAME", name)
-        .env("CAD_KIND", kind)
-        .output()?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
-    }
-    if out.stdout.is_empty() {
-        return Err("Cancelled".into());
-    }
-    Ok(String::from_utf8(out.stdout)?.into())
+#[cfg(windows)]
+mod dialog;
+#[cfg(windows)]
+use dialog::pick;
+#[cfg(not(windows))]
+fn pick(_: &str, _: &str, _: &str) -> Result<PathBuf> {
+    Err("File picker requires Windows".into())
 }
 struct Project {
+    window: String,
     path: PathBuf,
     last: Option<PathBuf>,
 }
@@ -71,7 +56,7 @@ impl Project {
         match route {
             "open" | "init" => {
                 let p = if route == "open" {
-                    dialog("open", "")?
+                    pick(&self.window, "open", "")?
                 } else {
                     self.path.clone()
                 };
@@ -135,7 +120,11 @@ impl Project {
                 if !warnings.is_empty() && v["accept"] != true {
                     return Ok(json!({"warning":warnings}).to_string().into_bytes());
                 }
-                let dest = dialog("save", v["name"].as_str().unwrap_or("model.stl"))?;
+                let dest = pick(
+                    &self.window,
+                    "save",
+                    v["name"].as_str().unwrap_or("model.stl"),
+                )?;
                 if !dest
                     .extension()
                     .is_some_and(|x| x.eq_ignore_ascii_case("stl"))
@@ -150,7 +139,7 @@ impl Project {
                 let f = home().join("slicer.txt");
                 let mut exe = PathBuf::from(fs::read_to_string(&f).unwrap_or_default());
                 if !exe.is_file() || v["change"] == true {
-                    exe = dialog("slicer", "")?;
+                    exe = pick(&self.window, "slicer", "")?;
                     fs::write(f, exe.to_string_lossy().as_bytes())?
                 }
                 Command::new(exe)
@@ -206,6 +195,7 @@ fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("Tray.scad"));
     let mut project = Project {
+        window: String::new(),
         path: std::path::absolute(path)?,
         last: None,
     };
@@ -324,6 +314,7 @@ fn main() -> Result<()> {
                 let result = if route == "ping" || route == "close" {
                     Ok(vec![])
                 } else {
+                    project.window = window;
                     project.api(&route, serde_json::from_slice(&buf).unwrap_or_default())
                 };
                 last = Instant::now();
