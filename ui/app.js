@@ -114,10 +114,17 @@ function draw() {
   const w = view.clientWidth,
     h = view.clientHeight;
   if (!w || !h) return;
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
-  renderer.setSize(w, h, false);
-  canvas.style.width = w + "px";
-  canvas.style.height = h + "px";
+  const ratio = Math.min(2, devicePixelRatio);
+  if (
+    renderer.getPixelRatio() !== ratio ||
+    canvas.width !== Math.floor(w * ratio) ||
+    canvas.height !== Math.floor(h * ratio)
+  ) {
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(w, h, false);
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+  }
   let a = w / h,
     d = ((size * 1.12) / zoom) * Math.max(1, 1 / a),
     dir = new V(
@@ -169,7 +176,10 @@ $("cube").onclick = (e) => {
   draw();
 };
 function fit() {
-  if (box) box.getCenter(target);
+  if (box) {
+    box.getCenter(target);
+    size = box.getSize(new V()).length();
+  }
   zoom = 1;
   draw();
 }
@@ -186,6 +196,7 @@ $("projection").onclick = () => {
 };
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
+  if (drag || e.button > 2) return;
   if (measuring && mesh && e.button === 0) {
     const p = hit(e, mesh, camera)?.point;
     if (!p) return;
@@ -205,11 +216,25 @@ canvas.onpointerdown = (e) => {
     return;
   }
   canvas.setPointerCapture(e.pointerId);
-  drag = e;
+  // pointermove.button is normally -1. Keep the original gesture until release.
+  drag = {
+    id: e.pointerId,
+    button: e.button,
+    clientX: e.clientX,
+    clientY: e.clientY,
+  };
 };
-canvas.onpointerup = canvas.onpointercancel = () => (drag = null);
+canvas.onpointerup =
+  canvas.onpointercancel =
+  canvas.onlostpointercapture =
+    (e) => {
+      if (drag?.id === e.pointerId) drag = null;
+    };
+window.addEventListener("blur", () => {
+  drag = null;
+});
 canvas.onpointermove = (e) => {
-  if (!drag) return;
+  if (drag?.id !== e.pointerId) return;
   let dx = e.clientX - drag.clientX,
     dy = e.clientY - drag.clientY;
   if (drag.button === 0) {
@@ -226,7 +251,8 @@ canvas.onpointermove = (e) => {
         ),
     );
   }
-  drag = e;
+  drag.clientX = e.clientX;
+  drag.clientY = e.clientY;
   draw();
 };
 canvas.onwheel = (e) => {
@@ -290,7 +316,7 @@ function display(buff, reset) {
   box = g.boundingBox;
   const dims = box.getSize(new V()),
     center = box.getCenter(new V());
-  size = dims.length();
+  if (reset) size = dims.length();
   const colors = new Float32Array(pos.length).fill(1);
   for (let j = 0; j < pos.length; j += 3)
     if (
@@ -316,14 +342,15 @@ function display(buff, reset) {
   grid.position.set(center.x, center.y, box.min.z - 0.08);
   floor.position.copy(grid.position);
   floor.position.z -= 0.01;
-  key.position.copy(center).addScaledVector(new V(-1, -1, 2), size);
+  const span = dims.length();
+  key.position.copy(center).addScaledVector(new V(-1, -1, 2), span);
   key.target.position.copy(center);
   Object.assign(key.shadow.camera, {
-    left: -size,
-    right: size,
-    top: size,
-    bottom: -size,
-    far: 5 * size,
+    left: -span,
+    right: span,
+    top: span,
+    bottom: -span,
+    far: 5 * span,
   });
   key.shadow.camera.updateProjectionMatrix();
   $("dims").textContent =
@@ -347,9 +374,11 @@ let project,
 function values(part) {
   return { ...params, ...(part ? { part } : {}) };
 }
+let generation = 0;
 function preview(draft = false) {
+  if (!draft) generation++;
   const id = ++version;
-  pending = { id, draft };
+  pending = { id, draft, epoch: generation };
   $("slicer").hidden = true;
   if (busy) return;
   run();
@@ -357,7 +386,7 @@ function preview(draft = false) {
 async function run() {
   busy = true;
   while (pending) {
-    let { id, draft } = pending;
+    let { id, draft, epoch } = pending;
     pending = null;
     try {
       msg("Rendering…");
@@ -390,7 +419,8 @@ async function run() {
         buf = joined.buffer;
         new DataView(buf).setUint32(80, (offset - 84) / 50, true);
       }
-      if (id === version) {
+      // Show intermediate frames from this drag, never from an older model.
+      if (epoch === generation) {
         display(buf, reset);
         reset = false;
         msg(project.name + ".scad  ·  " + (draft ? "Draft" : "Ready"));
