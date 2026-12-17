@@ -1,4 +1,4 @@
-# CADAVER 0.1.4
+# CADAVER 0.1.5
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2021.01 locally. Three.js draws its binary STL output in an Edge app window. Use Windows 10/11 with WebGL2, Edge and Windows PowerShell. No administrator access needed. Exit the window before upgrading. Closing the last window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
@@ -15,3 +15,5 @@ Put one literal assignment per line at column 1 before modules. Supported values
 ## Build
 
 Run Windows installer under Actions, or follow its PowerShell steps with Rust and NSIS installed. The app binds only to loopback with a per-session token. No model upload. The installer bundles unmodified OpenSCAD, its source archive and COPYING, and Three.js under MIT. This development build is unsigned.
+
+Render feedback estimates geometry time from previous runs for the current model and part, using the other quality setting until the requested one has a timing sample. With no sample it shows elapsed time. The scan reserves the top of the model for transfer and display. Transfer percentages measure received bytes when the response size is available. The partially cleared surface is still the previous mesh until the update completes.

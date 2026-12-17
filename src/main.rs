@@ -342,6 +342,8 @@ fn main() -> Result<()> {
         };
         let _ = req.respond(
             Response::from_data(bytes)
+                // Mesh bytes already exist in memory. Keep Content-Length for client progress.
+                .with_chunked_threshold(usize::MAX)
                 .with_status_code(status)
                 .with_header(Header::from_bytes("Content-Type", mime).unwrap())
                 .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())

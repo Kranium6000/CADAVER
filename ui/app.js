@@ -33,13 +33,31 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) watchWindow();
 });
-async function api(route, body = {}) {
+async function api(route, body = {}, transfer) {
   const r = await fetch("/" + route, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
   });
   if (!r.ok) throw Error((await r.text()) || "OpenSCAD failed");
+  if (transfer) {
+    const length = Number(r.headers.get("content-length"));
+    transfer(0);
+    if (length > 0 && r.body) {
+      const reader = r.body.getReader(),
+        data = new Uint8Array(length);
+      let offset = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        data.set(value, offset);
+        offset += value.length;
+        transfer(offset / length);
+      }
+      if (offset !== length) throw Error("Incomplete mesh transfer");
+      return data.buffer;
+    }
+  }
   return route === "render"
     ? r.arrayBuffer()
     : JSON.parse((await r.text()) || "{}");
@@ -196,6 +214,21 @@ function draw() {
   cc.lookAt(0, 0, 0);
   floor.visible = $("grid").checked && pitch > 0;
   grid.visible = floor.visible;
+  if (box && signal.value >= 0) {
+    camera.updateMatrixWorld();
+    const screen = box
+      .clone()
+      .applyMatrix4(
+        new T.Matrix4().multiplyMatrices(
+          camera.projectionMatrix,
+          camera.matrixWorldInverse,
+        ),
+      );
+    bounds.value.set(
+      Math.max(0, screen.min.y * 0.5 + 0.5) * canvas.height,
+      Math.min(1, screen.max.y * 0.5 + 0.5) * canvas.height,
+    );
+  }
   renderer.render(scene, camera);
   cr.render(cs, cc);
 }
@@ -348,11 +381,67 @@ $("tools").oninput = style;
 // Screen-space only. The mesh, shadow pass and STL stay untouched.
 const signal = { value: -1 };
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-let pulse;
+const fraction = { value: 0 },
+  bounds = { value: new T.Vector2() };
+const timings = new Map();
+let pulse, current;
+function updateProgress() {
+  if (!current || current.id !== version) return;
+  const { start, part, count, estimate, bytes, draft } = current;
+  const elapsed = performance.now() - start;
+  const index = count > 1 ? " " + (part + 1) + "/" + count : "";
+  let f = 0;
+  if (bytes !== null) {
+    f = 0.85 + 0.14 * bytes;
+    phase.textContent =
+      bytes === 1
+        ? "Preparing mesh"
+        : "Loading mesh" + index + " · " + Math.floor(bytes * 100) + "%";
+  } else {
+    const label = (draft ? "Previewing" : "Rendering") + index;
+    if (estimate) {
+      f = 0.84 * (1 - Math.exp((-1.85 * elapsed) / estimate));
+      phase.textContent =
+        label + " · est. " + Math.floor((100 * (part + f)) / count) + "%";
+    } else
+      phase.textContent = label + " · " + (elapsed / 1000).toFixed(1) + " s";
+  }
+  fraction.value = (part + f) / count;
+}
+async function renderPart(id, draft, params, code, part, count) {
+  const key = JSON.stringify([params.part, draft]);
+  const start = performance.now();
+  const job = {
+    id,
+    draft,
+    part,
+    count,
+    start,
+    estimate:
+      timings.get(key) || timings.get(JSON.stringify([params.part, !draft])),
+    bytes: null,
+  };
+  current = job;
+  updateProgress();
+  const result = await api("render", { params, code }, (ratio) => {
+    if (job.bytes === null) {
+      const dt = performance.now() - start;
+      timings.set(
+        key,
+        timings.has(key) ? 0.65 * timings.get(key) + 0.35 * dt : dt,
+      );
+    }
+    job.bytes = ratio;
+    updateProgress();
+  });
+  return result;
+}
 function signalShader(program) {
   program.uniforms.cadSignal = signal;
+  program.uniforms.cadFraction = fraction;
+  program.uniforms.cadBounds = bounds;
   program.fragmentShader =
-    "uniform float cadSignal;\n" +
+    "uniform float cadSignal, cadFraction; uniform vec2 cadBounds;\n" +
     program.fragmentShader.replace(
       "#include <colorspace_fragment>",
       `
@@ -368,25 +457,32 @@ function signalShader(program) {
    tint*=.68+.32*step(1.,mod(px.y,4.));
    if(noise>.79 && block>.24) tint=mix(tint,vec3(1.,.12,.055),.68);
    if(noise<.12 && block>.35) tint*=.42;
-   float sweep=abs(fract(px.y/260.-cadSignal*.55)-.5);
-   gl_FragColor.rgb=mix(tint,vec3(1.,.86,.68),.52*(1.-smoothstep(.0,.012,sweep)));
+   float edge=mix(cadBounds.x,cadBounds.y,cadFraction);
+   float sweep=abs(px.y-edge)/260.;
+   vec3 base=gl_FragColor.rgb;
+   vec3 resolved=mix(base,vec3(.95,.28,.16),.14);
+   gl_FragColor.rgb=mix(resolved,tint,smoothstep(edge-1.,edge+1.,px.y));
+   gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.88,.69),.9*(1.-smoothstep(.0,.011,sweep)));
  }
  `,
     );
 }
 function markPending() {
-  if (signal.value >= 0 || !mesh) return;
+  fraction.value = 0;
+  if (signal.value >= 0) return;
   signal.value = 0;
-  draw();
-  if (!still.matches)
-    pulse = setInterval(() => {
-      signal.value += 0.1;
-      draw();
-    }, 100);
+  if (mesh) draw();
+  pulse = setInterval(() => {
+    if (!still.matches) signal.value += 0.08;
+    updateProgress();
+    if (mesh) draw();
+  }, 80);
 }
 function clearPending() {
   clearInterval(pulse);
+  current = null;
   signal.value = -1;
+  fraction.value = 0;
 }
 function display(buff, reset) {
   const b = new DataView(buff),
@@ -504,12 +600,21 @@ async function run() {
       );
       if (project.code.includes("// cadaver-draft")) p.draft = draft;
       const code = project.code;
-      let buf = await api("render", { params: p, code });
+      const count =
+        list.length > 1 && list.length < parts.length ? list.length : 1;
+      let buf = await renderPart(id, draft, p, code, 0, count);
       if (list.length > 1 && list.length < parts.length) {
         const buffers = [buf];
         for (const item of list.slice(1))
           buffers.push(
-            await api("render", { params: { ...p, part: item.value }, code }),
+            await renderPart(
+              id,
+              draft,
+              { ...p, part: item.value },
+              code,
+              buffers.length,
+              count,
+            ),
           );
         let joined = new Uint8Array(
             84 + buffers.reduce((n, x) => n + x.byteLength - 84, 0),
@@ -715,6 +820,7 @@ $("save").onclick = async () => {
 };
 async function load(route) {
   project = await api(route);
+  timings.clear();
   $("code").value = project.code;
   $("source").hidden = true;
   variants();
@@ -730,6 +836,7 @@ $("edit").onclick = () => {
   $("source").hidden = !$("source").hidden;
 };
 $("apply").onclick = () => {
+  timings.clear();
   project.code = $("code").value;
   variants();
   controls();
