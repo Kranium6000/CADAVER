@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>CADAVER</title
+  ><link rel="icon" href="/favicon.ico" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #131415;
+      color: #fff4e6;
+      font:
+        14px "Segoe UI",
+        sans-serif;
+      display: grid;
+      grid-template-rows: 68px 1fr 36px;
+      height: 100vh;
+      overflow: hidden;
+      color-scheme: dark;
+      --hot: #ff491c;
+    }
+    header,
+    footer,
+    .row,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    header,
+    footer {
+      padding: 0 18px;
+      background: #19191a;
+    }
+    header {
+      border-bottom: 1px solid #383838;
+    }
+    footer {
+      border-top: 1px solid #383838;
+      color: #cec8c2;
+      font-size: 12px;
+    }
+    strong {
+      font:
+        900 29px Impact,
+        "Arial Narrow",
+        sans-serif;
+      letter-spacing: -1px;
+      margin-right: 15px;
+    }
+    b {
+      color: var(--hot);
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      background: #262628;
+      color: inherit;
+      border: 1px solid #424243;
+      border-radius: 6px;
+      padding: 7px;
+      min-width: 0;
+    }
+    button {
+      cursor: pointer;
+      padding: 8px 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    button:hover,
+    select:hover {
+      border-color: #ff7855;
+      background: #3b302d;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    #export {
+      background: var(--hot);
+      color: black;
+      border: none;
+      padding: 11px 20px;
+      margin-left: auto;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr clamp(305px, 26vw, 410px);
+      min-height: 0;
+    }
+    #view {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      background: radial-gradient(ellipse at 45% 45%, #414244, #202124 80%);
+    }
+    canvas {
+      display: block;
+      touch-action: none;
+    }
+    nav {
+      position: absolute;
+      left: 15px;
+      top: 15px;
+      flex-wrap: wrap;
+      right: 100px;
+      pointer-events: none;
+    }
+    nav > * {
+      pointer-events: auto;
+    }
+    aside {
+      background: #1b1b1d;
+      border-left: 1px solid #393939;
+      overflow: auto;
+      padding: 20px;
+    }
+    h2 {
+      font-size: 21px;
+      margin: 0 0 15px;
+    }
+    h3,
+    summary {
+      font-size: 15px;
+      margin: 20px 0 12px;
+      border-top: 1px solid #393939;
+      padding-top: 16px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    .row {
+      margin-bottom: 10px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .field {
+      margin: 14px 0;
+    }
+    .field label {
+      display: block;
+      margin-bottom: 6px;
+      color: #ddd9d4;
+    }
+    input[type="range"],
+    input[type="checkbox"] {
+      accent-color: var(--hot);
+      padding: 0;
+      cursor: pointer;
+    }
+    input[type="number"] {
+      width: 82px;
+    }
+    input[type="checkbox"] {
+      height: 18px;
+      width: 18px;
+    }
+    #tools,
+    #source {
+      position: absolute;
+      top: 66px;
+      left: 14px;
+      max-height: 80%;
+      background: #19191bf7;
+      border: 1px solid #464646;
+      padding: 14px;
+      border-radius: 10px;
+      overflow: auto;
+      box-shadow: 0 10px 24px #0005;
+    }
+    #tools {
+      width: 242px;
+    }
+    #source {
+      width: min(580px, 95%);
+      height: 78%;
+    }
+    textarea {
+      width: 100%;
+      height: calc(100% - 60px);
+      background: #121213;
+      color: #fff4e6;
+      padding: 10px;
+      white-space: pre;
+      font:
+        13px/1.5 Consolas,
+        monospace;
+    }
+    #msg {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    #dims {
+      white-space: nowrap;
+    }
+    small {
+      color: #aaa;
+    }
+    #hint {
+      position: absolute;
+      bottom: 15px;
+      left: 18px;
+      color: #ddd;
+      font-size: 12px;
+      pointer-events: none;
+    }
+    #cube {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      cursor: pointer;
+    }
+    svg {
+      vertical-align: middle;
+      margin-right: 5px;
+    }
+    #parts label {
+      display: inline-flex;
+      align-items: center;
+      margin-right: 8px;
+    }
+    #params input.changed {
+      border-color: var(--hot);
+    }
+    @media (max-width: 850px) {
+      strong,
+      #hint {
+        display: none;
+      }
+      header {
+        padding: 0 6px;
+        gap: 4px;
+      }
+      button {
+        padding: 7px;
+      }
+    }
+  </style>
+  <header>
+    <img src="/favicon.ico" width="40" alt="" /><strong><b>CAD</b>AVER</strong
+    ><button id="open" data-icon="M2 18V5h7l3 3h10v10z M2 11h20">Open</button
+    ><button id="tool" data-icon="M3 6h18M3 12h18M3 18h18M8 3v6M16 9v6M9 15v6">
+      Tools</button
+    ><button id="edit" data-icon="M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18">
+      Code</button
+    ><button id="export" data-icon="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6">
+      Export STL
+    </button>
+  </header>
+  <main>
+    <div id="view">
+      <canvas id="scene"></canvas
+      ><canvas id="cube" title="Click a face to align"></canvas>
+      <nav>
+        <button id="fit">Fit</button><button id="iso">3D</button
+        ><button id="projection">Perspective</button>
+      </nav>
+      <div id="tools" hidden>
+        <div class="row">
+          <input id="grid" type="checkbox" checked /> Grid · 10 mm
+        </div>
+        <div class="row"><input id="wire" type="checkbox" /> Wireframe</div>
+        <div class="row"><input id="ghost" type="checkbox" /> Transparent</div>
+        <div class="row">
+          <input id="over" type="checkbox" /> Overhangs &gt; 45°
+        </div>
+        <div class="row">
+          Section
+          <select id="axis">
+            <option>Off</option>
+            <option>X</option>
+            <option>Y</option>
+            <option>Z</option>
+          </select>
+        </div>
+        <input type="range" id="slice" value="50" />
+        <div class="row">
+          Color <input type="color" id="color" value="#ebd9c2" />
+        </div>
+        <div class="row">
+          Light
+          <input
+            type="range"
+            id="light"
+            min="0"
+            max="6"
+            step=".1"
+            value="2.1"
+          />
+        </div>
+        <button id="measure">Measure two points</button>
+        <p id="distance"></p>
+      </div>
+      <div id="source" hidden>
+        <div class="row">
+          <button id="apply">Apply to preview</button
+          ><small>Original file stays untouched</small>
+        </div>
+        <textarea spellcheck="false" id="code"></textarea>
+      </div>
+      <div id="hint">
+        Left drag · Orbit &nbsp; / &nbsp; Right drag · Pan &nbsp; / &nbsp; Wheel
+        · Zoom
+      </div>
+    </div>
+    <aside>
+      <h2>Parameters</h2>
+      <div class="row">
+        <select class="grow" id="variant"></select
+        ><button id="save">Save variant</button>
+      </div>
+      <div id="parts"></div>
+      <div id="params"></div>
+    </aside>
+  </main>
+  <footer>
+    <span id="msg" class="grow">Starting…</span
+    ><button hidden id="slicer">Open in Anycubic Slicer Next</button
+    ><span id="dims"></span>
+  </footer>
+  <script src="three.js"></script>
+  <script src="app.js"></script>
+</html>

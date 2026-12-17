@@ -1,0 +1,295 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+use serde_json::{json, Value};
+use std::{
+    collections::hash_map::RandomState,
+    fs,
+    hash::{BuildHasher, Hasher},
+    io::Read,
+    path::PathBuf,
+    process::Command,
+    time::{Duration, Instant},
+};
+use tiny_http::{Header, Response, Server};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+fn command(p: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(p);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
+    c
+}
+fn home() -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned()
+}
+fn nonce() -> String {
+    format!(
+        "{:016x}{:016x}",
+        RandomState::new().build_hasher().finish(),
+        RandomState::new().build_hasher().finish()
+    )
+}
+fn dialog(kind: &str, name: &str) -> Result<PathBuf> {
+    let script = r#"
+ $ErrorActionPreference='Stop'
+ [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+ Add-Type -AssemblyName System.Windows.Forms
+ $owner=New-Object Windows.Forms.Form
+ $owner.TopMost=$true
+ if($env:CAD_KIND -eq 'save'){$d=New-Object Windows.Forms.SaveFileDialog;$d.Filter='STL (*.stl)|*.stl';$d.FileName=$env:CAD_NAME;$d.DefaultExt='stl'}
+ else{$d=New-Object Windows.Forms.OpenFileDialog;if($env:CAD_KIND -eq 'slicer'){$d.Filter='Anycubic Slicer Next (*.exe)|*.exe'}else{$d.Filter='OpenSCAD (*.scad)|*.scad'}}
+ if($d.ShowDialog($owner) -eq 'OK'){[Console]::Write($d.FileName)}
+ "#;
+    let out = command("powershell.exe")
+        .args(["-NoProfile", "-STA", "-Command", script])
+        .env("CAD_NAME", name)
+        .env("CAD_KIND", kind)
+        .output()?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
+    }
+    if out.stdout.is_empty() {
+        return Err("Cancelled".into());
+    }
+    Ok(String::from_utf8(out.stdout)?.into())
+}
+struct Project {
+    path: PathBuf,
+    last: Option<PathBuf>,
+}
+impl Project {
+    fn side(&self) -> PathBuf {
+        self.path.with_extension("cadaver.json")
+    }
+    fn api(&mut self, route: &str, v: Value) -> Result<Vec<u8>> {
+        match route {
+            "open" | "init" => {
+                let p = if route == "open" {
+                    dialog("open", "")?
+                } else {
+                    self.path.clone()
+                };
+                let code = fs::read_to_string(&p)?;
+                self.path = p;
+                let presets: Value = if self.side().exists() {
+                    serde_json::from_slice(&fs::read(self.side())?)?
+                } else {
+                    json!({})
+                };
+                Ok(serde_json::to_vec(
+                    &json!({"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"variants":presets}),
+                )?)
+            }
+            "variants" => {
+                let f = self.side();
+                let tmp = f.with_extension(format!("{}.tmp", nonce()));
+                fs::write(&tmp, serde_json::to_vec_pretty(&v)?)?;
+                fs::rename(tmp, f)?;
+                Ok(vec![])
+            }
+            "render" | "export" => {
+                let dir = self.path.parent().unwrap();
+                let id = nonce();
+                let src = dir.join(format!(".cadaver-{id}.scad"));
+                let target = std::env::temp_dir().join(format!("{id}.stl"));
+                fs::write(&src, v["code"].as_str().ok_or("Missing source")?)?;
+                let mut c = command(if cfg!(windows) {
+                    home().join("openscad-2021.01/openscad.com")
+                } else {
+                    "openscad".into()
+                });
+                c.current_dir(dir)
+                    .args(["--export-format", "binstl", "-o"])
+                    .arg(&target);
+                for (k, val) in v["params"].as_object().ok_or("Missing parameters")? {
+                    if !k.chars().all(|x| x.is_ascii_alphanumeric() || x == '_') {
+                        return Err("Invalid name".into());
+                    }
+                    c.arg("-D").arg(format!("{k}={val}"));
+                }
+                let output = c.arg(&src).output();
+                let _ = fs::remove_file(src);
+                let out = output?;
+                let data = fs::read(&target);
+                let _ = fs::remove_file(target);
+                let log = String::from_utf8_lossy(&out.stderr);
+                if !out.status.success() || data.is_err() || log.contains("ERROR:") {
+                    return Err(log.into_owned().into());
+                }
+                let data = data?;
+                if route == "render" {
+                    return Ok(data);
+                }
+                let warnings = check(&data)?;
+                if !warnings.is_empty() && v["accept"] != true {
+                    return Ok(json!({"warning":warnings}).to_string().into_bytes());
+                }
+                let dest = dialog("save", v["name"].as_str().unwrap_or("model.stl"))?;
+                if !dest
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("stl"))
+                {
+                    return Err("Select an STL file".into());
+                }
+                fs::write(&dest, data)?;
+                self.last = Some(dest.clone());
+                Ok(json!({"saved":dest}).to_string().into_bytes())
+            }
+            "slicer" => {
+                let f = home().join("slicer.txt");
+                let mut exe = PathBuf::from(fs::read_to_string(&f).unwrap_or_default());
+                if !exe.is_file() || v["change"] == true {
+                    exe = dialog("slicer", "")?;
+                    fs::write(f, exe.to_string_lossy().as_bytes())?
+                }
+                Command::new(exe)
+                    .arg(self.last.as_ref().ok_or("Export first")?)
+                    .spawn()?;
+                Ok(vec![])
+            }
+            _ => Err("Unknown request".into()),
+        }
+    }
+}
+fn check(data: &[u8]) -> Result<String> {
+    use std::collections::HashMap;
+    let mut edges = HashMap::new();
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    if data.len() < 134
+        || data.len() != 84 + 50 * u32::from_le_bytes(data[80..84].try_into()?) as usize
+    {
+        return Err("Invalid binary STL".into());
+    }
+    for tri in data[84..].chunks_exact(50) {
+        let mut pts = [[0u32; 3]; 3];
+        for (i, b) in tri[12..48].chunks_exact(4).enumerate() {
+            let n = f32::from_le_bytes(b.try_into()?);
+            if !n.is_finite() {
+                return Err("Invalid coordinate".into());
+            }
+            let a = i % 3;
+            lo[a] = lo[a].min(n);
+            hi[a] = hi[a].max(n);
+            pts[i / 3][a] = if n == 0. { 0 } else { n.to_bits() };
+        }
+        for i in 0..3 {
+            let (a, b) = (pts[i], pts[(i + 1) % 3]);
+            let e = edges.entry((a.min(b), a.max(b))).or_insert((0i32, 0i32));
+            e.0 += 1;
+            e.1 += if a < b { 1 } else { -1 };
+        }
+    }
+    let mut msg = String::new();
+    if edges.values().any(|e| *e != (2, 0)) {
+        msg.push_str("Open, non-manifold or inconsistently oriented edges. ")
+    }
+    if (0..3).any(|i| hi[i] - lo[i] > 250.001) {
+        msg.push_str("Exceeds Kobra S1 build volume (250 mm per axis) in this orientation.")
+    }
+    Ok(msg)
+}
+fn main() -> Result<()> {
+    let path = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("Tray.scad"));
+    let mut project = Project {
+        path: std::path::absolute(path)?,
+        last: None,
+    };
+    let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let host = server.server_addr().to_string();
+    let token = nonce();
+    let url = format!("http://{host}/#{token}");
+    if cfg!(windows) {
+        let edge = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(|p| PathBuf::from(p).join("Microsoft/Edge/Application/msedge.exe"))
+            .find(|p| p.exists());
+        if let Some(e) = edge {
+            Command::new(e).arg(format!("--app={url}")).spawn()?;
+        } else {
+            command("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", &url])
+                .spawn()?;
+        }
+    } else {
+        println!("{url}")
+    }
+    let mut last = Instant::now();
+    while last.elapsed().as_secs() < 180 {
+        let Some(mut req) = server.recv_timeout(Duration::from_secs(2))? else {
+            continue;
+        };
+        let header = |key: &'static str| {
+            req.headers()
+                .iter()
+                .find(|h| h.field.equiv(key))
+                .map(|h| h.value.as_str())
+                .unwrap_or("")
+        };
+        let route = req.url().trim_start_matches('/').to_owned();
+        let ok = header("Host") == host
+            && header("X-Cadaver") == token
+            && req.method().as_str() == "POST";
+        let mut status = 200;
+        let (mime, bytes) = match route.as_str() {
+            "" => (
+                "text/html; charset=utf-8",
+                include_bytes!("../ui/index.html").to_vec(),
+            ),
+            "app.js" => ("text/javascript", include_bytes!("../ui/app.js").to_vec()),
+            "three.js" => (
+                "text/javascript",
+                include_bytes!("../ui/three.min.js").to_vec(),
+            ),
+            "favicon.ico" => ("image/x-icon", include_bytes!("../CADAVER.ico").to_vec()),
+            _ if ok => {
+                let mut buf = Vec::new();
+                let _ = req.as_reader().take(16_777_216).read_to_end(&mut buf);
+                let result = if route == "ping" {
+                    Ok(vec![])
+                } else {
+                    project.api(&route, serde_json::from_slice(&buf).unwrap_or_default())
+                };
+                last = Instant::now();
+                (
+                    "application/octet-stream",
+                    result.unwrap_or_else(|e| {
+                        status = 400;
+                        e.to_string().into_bytes()
+                    }),
+                )
+            }
+            _ => {
+                status = 403;
+                ("text/plain", vec![])
+            }
+        };
+        let _ = req.respond(
+            Response::from_data(bytes)
+                .with_status_code(status)
+                .with_header(Header::from_bytes("Content-Type", mime).unwrap())
+                .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
+                .with_header(Header::from_bytes("X-Frame-Options", "DENY").unwrap()),
+        );
+    }
+    Ok(())
+}
+#[test]
+fn mesh_checks() {
+    assert!(check(&[]).is_err());
+    let mut d = vec![0; 134];
+    d[80] = 1;
+    d[96..100].copy_from_slice(&251f32.to_le_bytes());
+    let m = check(&d).unwrap();
+    assert!(m.contains("Kobra") && m.contains("edges"));
+}

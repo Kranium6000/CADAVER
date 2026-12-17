@@ -1,0 +1,634 @@
+"use strict";
+const $ = (id) => document.getElementById(id),
+  T = THREE,
+  V = T.Vector3,
+  view = $("view"),
+  canvas = $("scene");
+for (const b of document.querySelectorAll("[data-icon]"))
+  b.insertAdjacentHTML(
+    "afterbegin",
+    '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="' +
+      b.dataset.icon +
+      '"/></svg>',
+  );
+const msg = (s) => {
+  $("msg").textContent = $("msg").title = s;
+};
+$("msg").onclick = () => alert($("msg").title);
+async function api(route, body = {}) {
+  const r = await fetch("/" + route, {
+    method: "POST",
+    headers: { "X-Cadaver": location.hash.slice(1) },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw Error((await r.text()) || "OpenSCAD failed");
+  return route === "render"
+    ? r.arrayBuffer()
+    : JSON.parse((await r.text()) || "{}");
+}
+setInterval(
+  () => api("ping").catch(() => msg("Session ended. Reopen CADAVER.")),
+  30000,
+);
+window.onunhandledrejection = (e) => msg(e.reason.message);
+const scene = new T.Scene(),
+  renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true }),
+  target = new V(),
+  key = new T.DirectionalLight(0xfff5ec, 2.1),
+  grid = new T.GridHelper(1000, 100, 0x999999, 0x757575);
+renderer.localClippingEnabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.PCFSoftShadowMap;
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.normalBias = 0.18;
+key.shadow.bias = -0.0002;
+grid.rotation.x = Math.PI / 2;
+grid.material.transparent = true;
+grid.material.opacity = 0.29;
+const floor = new T.Mesh(
+  new T.PlaneGeometry(2000, 2000),
+  new T.ShadowMaterial({ opacity: 0.38 }),
+);
+floor.receiveShadow = true;
+const fill = new T.DirectionalLight(0xe4eeff, 1.3);
+fill.position.set(-1, 2, 1.4);
+scene.add(
+  key,
+  key.target,
+  fill,
+  new T.AmbientLight(0xffffff, 1.1),
+  grid,
+  floor,
+);
+const cr = new T.WebGLRenderer({
+    canvas: $("cube"),
+    alpha: true,
+    antialias: true,
+  }),
+  cc = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 10),
+  cs = new T.Scene();
+cr.setSize(82, 82);
+cr.setPixelRatio(2);
+const cube = new T.Mesh(
+  new T.BoxGeometry(),
+  ["X", "−X", "Y", "−Y", "Z", "−Z"].map((s, i) => {
+    const a = document.createElement("canvas");
+    a.width = a.height = 128;
+    const c = a.getContext("2d");
+    c.fillStyle = [
+      "#575354",
+      "#575354",
+      "#343436",
+      "#343436",
+      "#767274",
+      "#767274",
+    ][i];
+    c.fillRect(0, 0, 128, 128);
+    c.strokeStyle = "#ff613a";
+    c.lineWidth = 5;
+    c.strokeRect(0, 0, 128, 128);
+    c.fillStyle = "white";
+    c.font = "bold 54px Arial";
+    c.textAlign = "center";
+    c.fillText(s, 64, 83);
+    let map = new T.CanvasTexture(a);
+    map.colorSpace = T.SRGBColorSpace;
+    return new T.MeshBasicMaterial({ map });
+  }),
+);
+cs.add(cube);
+let camera,
+  mesh,
+  box,
+  size = 100,
+  yaw = 0.65,
+  pitch = 0.61,
+  zoom = 1,
+  ortho = false,
+  drag,
+  points = [],
+  line,
+  measuring = false;
+function draw() {
+  const w = view.clientWidth,
+    h = view.clientHeight;
+  if (!w || !h) return;
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  renderer.setSize(w, h, false);
+  canvas.style.width = w + "px";
+  canvas.style.height = h + "px";
+  let a = w / h,
+    d = ((size * 1.12) / zoom) * Math.max(1, 1 / a),
+    dir = new V(
+      Math.sin(yaw) * Math.cos(pitch),
+      -Math.cos(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+    );
+  camera = ortho
+    ? new T.OrthographicCamera(
+        (-d * a) / 2,
+        (d * a) / 2,
+        d / 2,
+        -d / 2,
+        0.01,
+        size * 100,
+      )
+    : new T.PerspectiveCamera(36, a, 0.01, size * 100);
+  camera.position
+    .copy(target)
+    .addScaledVector(dir, ortho ? size * 3 : d * 1.54);
+  camera.up.set(0, 0, 1);
+  camera.lookAt(target);
+  cc.position.copy(dir).multiplyScalar(3);
+  cc.up.copy(camera.up);
+  cc.lookAt(0, 0, 0);
+  floor.visible = $("grid").checked && pitch > 0;
+  grid.visible = $("grid").checked;
+  renderer.render(scene, camera);
+  cr.render(cs, cc);
+}
+new ResizeObserver(draw).observe(view);
+function hit(e, obj, cam) {
+  let r = e.target.getBoundingClientRect(),
+    ray = new T.Raycaster();
+  ray.setFromCamera(
+    {
+      x: (2 * (e.clientX - r.left)) / r.width - 1,
+      y: 1 - (2 * (e.clientY - r.top)) / r.height,
+    },
+    cam,
+  );
+  return ray.intersectObject(obj)[0];
+}
+$("cube").onclick = (e) => {
+  let n = hit(e, cube, cc)?.face.normal;
+  if (!n) return;
+  pitch = Math.asin(n.z) * 0.99999;
+  yaw = n.z ? 0 : Math.atan2(n.x, -n.y);
+  draw();
+};
+function fit() {
+  if (box) box.getCenter(target);
+  zoom = 1;
+  draw();
+}
+$("fit").onclick = fit;
+$("iso").onclick = () => {
+  yaw = 0.65;
+  pitch = 0.61;
+  fit();
+};
+$("projection").onclick = () => {
+  ortho = !ortho;
+  $("projection").textContent = ortho ? "Orthographic" : "Perspective";
+  draw();
+};
+canvas.oncontextmenu = (e) => e.preventDefault();
+canvas.onpointerdown = (e) => {
+  if (measuring && mesh && e.button === 0) {
+    const p = hit(e, mesh, camera)?.point;
+    if (!p) return;
+    points.push(p);
+    $("distance").textContent = "Select second point";
+    if (points.length === 2) {
+      line = new T.Line(
+        new T.BufferGeometry().setFromPoints(points),
+        new T.LineBasicMaterial({ color: 0xff491c, depthTest: false }),
+      );
+      line.renderOrder = 10;
+      scene.add(line);
+      $("distance").textContent = points[0].distanceTo(p).toFixed(2) + " mm";
+      measuring = false;
+      draw();
+    }
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  drag = e;
+};
+canvas.onpointerup = canvas.onpointercancel = () => (drag = null);
+canvas.onpointermove = (e) => {
+  if (!drag) return;
+  let dx = e.clientX - drag.clientX,
+    dy = e.clientY - drag.clientY;
+  if (drag.button === 0) {
+    yaw -= dx * 0.009;
+    pitch = Math.max(-1.57, Math.min(1.57, pitch + dy * 0.009));
+  } else {
+    target.add(
+      new V(-dx, dy, 0)
+        .applyQuaternion(camera.quaternion)
+        .multiplyScalar(
+          (size * 1.12) /
+            zoom /
+            Math.min(canvas.clientHeight, canvas.clientWidth),
+        ),
+    );
+  }
+  drag = e;
+  draw();
+};
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  zoom = Math.max(0.08, Math.min(35, zoom * Math.exp(-e.deltaY * 0.0015)));
+  draw();
+};
+function clearMeasure() {
+  if (line) {
+    scene.remove(line);
+    line.geometry.dispose();
+    line.material.dispose();
+    line = null;
+  }
+  points = [];
+  measuring = false;
+  $("distance").textContent = "";
+}
+$("measure").onclick = () => {
+  let start = !measuring;
+  clearMeasure();
+  measuring = start;
+  if (start) $("distance").textContent = "Select first point";
+};
+function style() {
+  if (!mesh) return;
+  let m = mesh.material;
+  m.color.set($("over").checked ? "white" : $("color").value);
+  m.vertexColors = $("over").checked;
+  m.wireframe = $("wire").checked;
+  m.transparent = $("ghost").checked;
+  m.opacity = m.transparent ? 0.4 : 1;
+  let i = $("axis").selectedIndex - 1;
+  m.clippingPlanes =
+    i < 0
+      ? []
+      : [
+          new T.Plane(
+            new V().setComponent(i, -1),
+            box.min.getComponent(i) +
+              (box.getSize(new V()).getComponent(i) * $("slice").value) / 100,
+          ),
+        ];
+  m.needsUpdate = true;
+  key.intensity = +$("light").value;
+  draw();
+}
+$("tools").oninput = style;
+function display(buff, reset) {
+  const b = new DataView(buff),
+    n = b.getUint32(80, true);
+  if (!n || 84 + n * 50 !== buff.byteLength) throw Error("Invalid STL");
+  const g = new T.BufferGeometry(),
+    pos = new Float32Array(n * 9);
+  for (let f = 0; f < n; f++)
+    for (let j = 0; j < 9; j++)
+      pos[9 * f + j] = b.getFloat32(96 + 50 * f + 4 * j, true);
+  g.setAttribute("position", new T.BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  box = g.boundingBox;
+  const dims = box.getSize(new V()),
+    center = box.getCenter(new V());
+  size = dims.length();
+  const colors = new Float32Array(pos.length).fill(1);
+  for (let j = 0; j < pos.length; j += 3)
+    if (
+      g.attributes.normal.array[j + 2] < -0.7071 &&
+      pos[j + 2] > box.min.z + 0.01
+    ) {
+      colors[j + 1] = 0.055;
+      colors[j + 2] = 0.01;
+    }
+  g.setAttribute("color", new T.BufferAttribute(colors, 3));
+  clearMeasure();
+  if (mesh) {
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+  mesh = new T.Mesh(
+    g,
+    new T.MeshStandardMaterial({ side: T.DoubleSide, roughness: 0.72 }),
+  );
+  mesh.castShadow = mesh.receiveShadow = true;
+  scene.add(mesh);
+  grid.position.set(center.x, center.y, box.min.z - 0.08);
+  floor.position.copy(grid.position);
+  floor.position.z -= 0.01;
+  key.position.copy(center).addScaledVector(new V(-1, -1, 2), size);
+  key.target.position.copy(center);
+  Object.assign(key.shadow.camera, {
+    left: -size,
+    right: size,
+    top: size,
+    bottom: -size,
+    far: 5 * size,
+  });
+  key.shadow.camera.updateProjectionMatrix();
+  $("dims").textContent =
+    dims
+      .toArray()
+      .map((x) => +x.toFixed(2))
+      .join(" × ") + " mm";
+  if (reset) {
+    target.copy(center);
+    zoom = 1;
+  }
+  style();
+}
+let project,
+  params = {},
+  parts = [],
+  version = 0,
+  busy = false,
+  pending,
+  reset = true;
+function values(part) {
+  return { ...params, ...(part ? { part } : {}) };
+}
+function preview(draft = false) {
+  const id = ++version;
+  pending = { id, draft };
+  $("slicer").hidden = true;
+  if (busy) return;
+  run();
+}
+async function run() {
+  busy = true;
+  while (pending) {
+    let { id, draft } = pending;
+    pending = null;
+    try {
+      msg("Rendering…");
+      let list = parts.filter((p) => p.checked);
+      if (parts.length && !list.length) throw Error("Select a part");
+      let p = values(
+        parts.length
+          ? list.length === parts.length
+            ? "All"
+            : list[0].value
+          : null,
+      );
+      if (project.code.includes("// cadaver-draft")) p.draft = draft;
+      const code = project.code;
+      let buf = await api("render", { params: p, code });
+      if (list.length > 1 && list.length < parts.length) {
+        const buffers = [buf];
+        for (const item of list.slice(1))
+          buffers.push(
+            await api("render", { params: { ...p, part: item.value }, code }),
+          );
+        let joined = new Uint8Array(
+            84 + buffers.reduce((n, x) => n + x.byteLength - 84, 0),
+          ),
+          offset = 84;
+        for (const item of buffers) {
+          joined.set(new Uint8Array(item, 84), offset);
+          offset += item.byteLength - 84;
+        }
+        buf = joined.buffer;
+        new DataView(buf).setUint32(80, (offset - 84) / 50, true);
+      }
+      if (id === version) {
+        display(buf, reset);
+        reset = false;
+        msg(project.name + ".scad  ·  " + (draft ? "Draft" : "Ready"));
+      }
+    } catch (e) {
+      if (id === version) {
+        msg(e.message);
+        if (mesh) mesh.visible = false;
+        $("dims").textContent = "";
+        draw();
+      }
+    }
+  }
+  busy = false;
+}
+function add(parent, tag, text) {
+  let e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  parent.append(e);
+  return e;
+}
+function option(sel, label, value) {
+  let o = add(sel, "option", label);
+  o.value = value;
+}
+function controls(saved = {}) {
+  let root = $("params");
+  root.replaceChildren();
+  $("parts").replaceChildren();
+  params = {};
+  parts = [];
+  let pm = project.code.match(/\/\/\s*cadaver-parts:\s*(.+)/);
+  if (pm) {
+    add($("parts"), "h3", "Parts");
+    for (let s of pm[1].split(",")) {
+      let l = add($("parts"), "label"),
+        cb = add(l, "input");
+      cb.type = "checkbox";
+      cb.value = s.trim();
+      cb.checked = true;
+      cb.onchange = () => {
+        reset = true;
+        preview();
+      };
+      l.append(cb.value);
+      parts.push(cb);
+    }
+  }
+  let hidden = false,
+    group = root;
+  for (let line of project.code.split("\n")) {
+    let title = line.match(/^\s*\/\*\s*\[([^\]]+)\]/);
+    if (title) {
+      hidden = title[1] === "Hidden";
+      if (!hidden) {
+        group = add(root, "details");
+        group.open = title[1] !== "Advanced";
+        add(group, "summary", title[1]);
+      }
+      continue;
+    }
+    if (/^\s*(module|function)\b|\{/.test(line)) break;
+    let m = line.match(
+      /^([A-Za-z_]\w*)\s*=\s*(.+?)\s*;\s*(?:\/\/\s*\[(.*?)\])?/,
+    );
+    if (!m || hidden) continue;
+    let [, k, literal, hint] = m,
+      initial;
+    try {
+      initial = JSON.parse(literal);
+    } catch {
+      continue;
+    }
+    if (initial === null || typeof initial === "object" || k === "__proto__")
+      continue;
+    let val = (params[k] =
+      typeof saved[k] === typeof initial ? saved[k] : initial);
+    let field = add(group, "div");
+    field.className = "field";
+    let label = add(
+      field,
+      "label",
+      k[0].toUpperCase() + k.slice(1).replaceAll("_", " "),
+    );
+    let row = add(field, "div");
+    row.className = "row";
+    let numeric = typeof val === "number",
+      bool = typeof val === "boolean",
+      choices = hint?.includes(","),
+      slider,
+      input;
+    if (numeric && !choices && hint) {
+      let a = hint.split(":").map(Number);
+      if (a.every(Number.isFinite)) {
+        slider = add(row, "input");
+        slider.className = "grow";
+        slider.type = "range";
+        slider.min = a.length === 1 ? 0 : a[0];
+        slider.max = a.at(-1);
+        slider.step = a.length === 3 ? a[1] : 1;
+        slider.value = val;
+      }
+    }
+    input = add(row, choices ? "select" : "input");
+    input.id = "param-" + k;
+    label.htmlFor = input.id;
+    if (choices) {
+      for (const entry of hint.split(",")) {
+        let [v, t] = entry.trim().split(":");
+        option(input, t || v, v);
+      }
+    } else {
+      input.type = bool ? "checkbox" : numeric ? "number" : "text";
+      if (numeric) input.step = slider?.step || "any";
+    }
+    if (!slider && !bool) input.className = "grow";
+    function sync(x) {
+      params[k] = x;
+      input.value = x;
+      input.checked = !!x;
+      if (slider) slider.value = x;
+      input.classList.toggle("changed", x !== initial);
+    }
+    sync(val);
+    input.oninput = () => {
+      if (numeric && input.value === "") return;
+      params[k] = bool
+        ? input.checked
+        : numeric
+          ? Number(input.value)
+          : input.value;
+      if (slider) slider.value = params[k];
+      input.classList.toggle("changed", params[k] !== initial);
+      preview();
+    };
+    if (slider) {
+      slider.oninput = () => {
+        sync(+slider.value);
+        preview(true);
+      };
+      slider.onchange = () => preview();
+    }
+    let back = add(row, "button", "↺");
+    back.title = "Reset " + k;
+    back.onclick = () => {
+      sync(initial);
+      preview();
+    };
+  }
+  if (!Object.keys(params).length)
+    add(
+      root,
+      "small",
+      "No editable literals found. Use Code to adjust this model.",
+    );
+  reset = true;
+  preview();
+}
+function variants(name = "") {
+  let s = $("variant");
+  s.replaceChildren();
+  option(s, "Default", "");
+  for (let k of Object.keys(project.variants)) option(s, k, k);
+  s.value = name;
+}
+$("variant").onchange = () => controls(project.variants[$("variant").value]);
+$("save").onclick = async () => {
+  let name = prompt("Variant name")?.trim();
+  if (
+    !name ||
+    name === "__proto__" ||
+    (Object.hasOwn(project.variants, name) && !confirm("Replace variant?"))
+  )
+    return;
+  let v = { ...project.variants, [name]: params };
+  await api("variants", v);
+  project.variants = JSON.parse(JSON.stringify(v));
+  variants(name);
+  msg("Variant saved · parameter values only");
+};
+async function load(route) {
+  project = await api(route);
+  $("code").value = project.code;
+  $("source").hidden = true;
+  variants();
+  controls();
+}
+$("open").onclick = () => load("open");
+$("tool").onclick = () => {
+  $("source").hidden = true;
+  $("tools").hidden = !$("tools").hidden;
+};
+$("edit").onclick = () => {
+  $("tools").hidden = true;
+  $("source").hidden = !$("source").hidden;
+};
+$("apply").onclick = () => {
+  project.code = $("code").value;
+  variants();
+  controls();
+  $("source").hidden = true;
+};
+$("export").onclick = async () => {
+  let list = parts.length
+    ? parts.filter((p) => p.checked).map((p) => p.value)
+    : [null];
+  if (!list.length) return msg("Select a part");
+  $("export").disabled = true;
+  try {
+    const code = project.code,
+      base =
+        project.name + ($("variant").value ? "-" + $("variant").value : ""),
+      snapshot = { ...params };
+    for (let part of list) {
+      msg("Rendering full resolution…");
+      let payload = {
+        code,
+        params: { ...snapshot, ...(part ? { part } : {}) },
+        name:
+          (base + (part ? "-" + part : "")).replace(/[\\/:*?"<>|]/g, "_") +
+          ".stl",
+      };
+      let r = await api("export", payload);
+      if (r.warning) {
+        if (!confirm(r.warning + " Export anyway?")) return msg("Cancelled");
+        r = await api("export", { ...payload, accept: true });
+      }
+      msg("Saved " + r.saved);
+      $("slicer").hidden = false;
+    }
+  } finally {
+    $("export").disabled = false;
+  }
+};
+$("slicer").title =
+  "Choose the slicer executable on first use. Shift-click to change.";
+$("slicer").onclick = async (e) => {
+  await api("slicer", { change: e.shiftKey });
+  msg("Sent to slicer");
+};
+load("init");
