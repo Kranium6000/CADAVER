@@ -256,8 +256,19 @@ fn main() -> Result<()> {
         println!("{url}")
     }
     let mut last = Instant::now();
-    while last.elapsed().as_secs() < 180 {
-        let Some(mut req) = server.recv_timeout(Duration::from_secs(2))? else {
+    let mut windows = std::collections::HashSet::<String>::new();
+    let mut closing: Option<Instant> = None;
+    let (closed, events) = std::sync::mpsc::channel::<String>();
+    while !windows.is_empty() || last.elapsed().as_secs() < 180 {
+        for id in events.try_iter() {
+            if windows.remove(&id) && windows.is_empty() {
+                closing = Some(Instant::now());
+            }
+        }
+        if closing.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) {
+            break;
+        }
+        let Some(mut req) = server.recv_timeout(Duration::from_millis(250))? else {
             continue;
         };
         let header = |key: &'static str| {
@@ -271,6 +282,27 @@ fn main() -> Result<()> {
         let ok = header("Host") == host
             && header("X-Cadaver") == token
             && req.method().as_str() == "POST";
+        let window = header("X-Window").to_owned();
+        if ok && route == "watch" && !window.is_empty() {
+            if windows.insert(window.clone()) {
+                closing = None;
+                let tx = closed.clone();
+                std::thread::spawn(move || {
+                    use std::io::Write;
+                    let mut stream = req.into_writer();
+                    let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+                    while stream
+                        .write_all(b": alive\n\n")
+                        .and_then(|_| stream.flush())
+                        .is_ok()
+                    {
+                        std::thread::sleep(Duration::from_millis(400));
+                    }
+                    let _ = tx.send(window);
+                });
+                continue;
+            }
+        }
         let mut status = 200;
         let (mime, bytes) = match route.as_str() {
             "" => (
@@ -286,7 +318,10 @@ fn main() -> Result<()> {
             _ if ok => {
                 let mut buf = Vec::new();
                 let _ = req.as_reader().take(16_777_216).read_to_end(&mut buf);
-                let result = if route == "ping" {
+                if route == "close" && windows.remove(&window) && windows.is_empty() {
+                    closing = Some(Instant::now());
+                }
+                let result = if route == "ping" || route == "close" {
                     Ok(vec![])
                 } else {
                     project.api(&route, serde_json::from_slice(&buf).unwrap_or_default())

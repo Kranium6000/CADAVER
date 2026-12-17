@@ -243,6 +243,71 @@
         padding: 7px;
       }
     }
+
+    #progress:not([hidden]) {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      position: absolute;
+      bottom: 48px;
+      left: 50%;
+      transform: translateX(-50%);
+      pointer-events: none;
+      background: #151415f5;
+      border: 1px solid #554541;
+      border-radius: 8px;
+      box-shadow: 0 6px 20px #0005;
+      padding: 11px 16px;
+      max-width: 90%;
+      overflow: hidden;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    #change {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 600;
+    }
+    #phase {
+      font-size: 12px;
+      color: #e3d3c7;
+    }
+    #progress:before {
+      content: "";
+      flex: none;
+      width: 13px;
+      height: 13px;
+      border: 2px solid #67342a;
+      border-top-color: var(--hot);
+      border-radius: 50%;
+      animation: turn 0.7s linear infinite;
+    }
+    #progress[data-state="Updated"]:before,
+    #progress[data-state="Preview"]:before,
+    #progress[data-state="Failed"]:before {
+      content: "✓";
+      animation: none;
+      border: none;
+      color: #fff0d6;
+      line-height: 13px;
+    }
+    #progress[data-state="Failed"]:before {
+      content: "!";
+      color: var(--hot);
+    }
+    #progress[data-state="Updated"] {
+      border-color: var(--hot);
+    }
+    @keyframes turn {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #progress:before {
+        animation: none;
+      }
+    }
   </style>
   <header>
     <img src="/favicon.ico" width="40" alt="" /><strong><b>CAD</b>AVER</strong
@@ -305,6 +370,9 @@
           ><small>Original file stays untouched</small>
         </div>
         <textarea spellcheck="false" id="code"></textarea>
+      </div>
+      <div id="progress" role="status" hidden>
+        <span id="change"></span><span id="phase"></span>
       </div>
       <div id="hint">
         Left drag · Orbit &nbsp; / &nbsp; Right drag · Pan &nbsp; / &nbsp; Wheel

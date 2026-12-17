@@ -1,6 +1,6 @@
-# CADAVER 0.1.3
+# CADAVER 0.1.4
 
-A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2021.01 locally. Three.js draws its binary STL output in an Edge app window. Use Windows 10/11 with WebGL2, Edge and Windows PowerShell. No administrator access needed. Exit the window before upgrading. The local process stops after three idle minutes.
+A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2021.01 locally. Three.js draws its binary STL output in an Edge app window. Use Windows 10/11 with WebGL2, Edge and Windows PowerShell. No administrator access needed. Exit the window before upgrading. Closing the last window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
 Open a trusted UTF-8 .scad file in a writable folder. Temporary source files live beside it to preserve relative includes. Preview uses real geometry. The sample tray uses reduced tessellation while dragging. Complex scenes may take time. OpenSCAD features introduced after 2021.01 are unsupported. Avoid untrusted scripts.
 

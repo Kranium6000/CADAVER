@@ -15,10 +15,28 @@ const msg = (s) => {
   $("msg").textContent = $("msg").title = s;
 };
 $("msg").onclick = () => alert($("msg").title);
+// Each document owns a lease, including a second tab or a page reload.
+const headers = { "X-Cadaver": location.hash.slice(1) };
+async function watchWindow() {
+  headers["X-Window"] = crypto.randomUUID();
+  try {
+    const response = await fetch("/watch", { method: "POST", headers });
+    if (!response.ok) return;
+    const reader = response.body.getReader();
+    while (!(await reader.read()).done) {}
+  } catch {}
+}
+watchWindow();
+window.addEventListener("pagehide", () => {
+  fetch("/close", { method: "POST", headers, keepalive: true }).catch(() => {});
+});
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) watchWindow();
+});
 async function api(route, body = {}) {
   const r = await fetch("/" + route, {
     method: "POST",
-    headers: { "X-Cadaver": location.hash.slice(1) },
+    headers,
     body: JSON.stringify(body),
   });
   if (!r.ok) throw Error((await r.text()) || "OpenSCAD failed");
@@ -327,6 +345,49 @@ function style() {
   draw();
 }
 $("tools").oninput = style;
+// Screen-space only. The mesh, shadow pass and STL stay untouched.
+const signal = { value: -1 };
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let pulse;
+function signalShader(program) {
+  program.uniforms.cadSignal = signal;
+  program.fragmentShader =
+    "uniform float cadSignal;\n" +
+    program.fragmentShader.replace(
+      "#include <colorspace_fragment>",
+      `
+ #include <colorspace_fragment>
+ if(cadSignal>=0.0){
+   vec2 px=gl_FragCoord.xy;
+   float strip=floor(px.y/8.0);
+   float tick=floor(cadSignal*2.0);
+   float noise=fract(sin(dot(vec2(strip,tick),vec2(13.137,73.41)))*4123.4);
+   float block=fract(sin(dot(vec2(floor(px.x/29.0),strip+tick),vec2(21.7,62.2)))*3891.7);
+   float luma=dot(gl_FragColor.rgb,vec3(.30,.59,.11));
+   vec3 tint=mix(vec3(.18,.025,.02),vec3(1.,.53,.39),luma);
+   tint*=.68+.32*step(1.,mod(px.y,4.));
+   if(noise>.79 && block>.24) tint=mix(tint,vec3(1.,.12,.055),.68);
+   if(noise<.12 && block>.35) tint*=.42;
+   float sweep=abs(fract(px.y/260.-cadSignal*.55)-.5);
+   gl_FragColor.rgb=mix(tint,vec3(1.,.86,.68),.52*(1.-smoothstep(.0,.012,sweep)));
+ }
+ `,
+    );
+}
+function markPending() {
+  if (signal.value >= 0 || !mesh) return;
+  signal.value = 0;
+  draw();
+  if (!still.matches)
+    pulse = setInterval(() => {
+      signal.value += 0.1;
+      draw();
+    }, 100);
+}
+function clearPending() {
+  clearInterval(pulse);
+  signal.value = -1;
+}
 function display(buff, reset) {
   const b = new DataView(buff),
     n = b.getUint32(80, true);
@@ -363,6 +424,7 @@ function display(buff, reset) {
     g,
     new T.MeshStandardMaterial({ side: T.DoubleSide, roughness: 0.72 }),
   );
+  mesh.material.onBeforeCompile = signalShader;
   mesh.castShadow = mesh.receiveShadow = true;
   scene.add(mesh);
   grid.position.set(0, 0, box.min.z - 0.08);
@@ -401,7 +463,22 @@ function values(part) {
   return { ...params, ...(part ? { part } : {}) };
 }
 let generation = 0;
-function preview(draft = false) {
+const badge = $("progress"),
+  badgeText = $("change"),
+  phase = $("phase");
+let dismiss;
+function feedback(state, detail) {
+  clearTimeout(dismiss);
+  badge.hidden = false;
+  badge.dataset.state = state;
+  if (detail) badgeText.textContent = detail;
+  phase.textContent = state;
+  if (state === "Updated")
+    dismiss = setTimeout(() => (badge.hidden = true), 850);
+}
+function preview(draft = false, detail) {
+  feedback(draft ? "Previewing" : "Rendering", detail || "Model");
+  markPending();
   if (!draft) generation++;
   const id = ++version;
   pending = { id, draft, epoch: generation };
@@ -447,12 +524,19 @@ async function run() {
       }
       // Show intermediate frames from this drag, never from an older model.
       if (epoch === generation) {
+        if (id === version) clearPending();
         display(buf, reset);
         reset = false;
+        if (id === version)
+          requestAnimationFrame(() => {
+            if (id === version) feedback(draft ? "Preview" : "Updated");
+          });
         msg(project.name + ".scad  ·  " + (draft ? "Draft" : "Ready"));
       }
     } catch (e) {
       if (id === version) {
+        clearPending();
+        feedback("Failed");
         msg(e.message);
         if (mesh) mesh.visible = false;
         $("dims").textContent = "";
@@ -571,6 +655,8 @@ function controls(saved = {}) {
       input.classList.toggle("changed", x !== initial);
     }
     sync(val);
+    const refresh = (draft = false) =>
+      preview(draft, label.textContent + "  " + params[k]);
     input.oninput = () => {
       if (numeric && input.value === "") return;
       params[k] = bool
@@ -580,20 +666,20 @@ function controls(saved = {}) {
           : input.value;
       if (slider) slider.value = params[k];
       input.classList.toggle("changed", params[k] !== initial);
-      preview();
+      refresh();
     };
     if (slider) {
       slider.oninput = () => {
         sync(+slider.value);
-        preview(true);
+        refresh(true);
       };
-      slider.onchange = () => preview();
+      slider.onchange = () => refresh();
     }
     let back = add(row, "button", "↺");
     back.title = "Reset " + k;
     back.onclick = () => {
       sync(initial);
-      preview();
+      refresh();
     };
   }
   if (!Object.keys(params).length)
