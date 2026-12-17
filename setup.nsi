@@ -27,7 +27,7 @@ WriteUninstaller "$INSTDIR\Uninstall.exe"
 CreateShortcut "$SMPROGRAMS\CADAVER.lnk" "$INSTDIR\cadaver.exe" "" "$INSTDIR\CADAVER.ico"
 CreateShortcut "$DESKTOP\CADAVER.lnk" "$INSTDIR\cadaver.exe" "" "$INSTDIR\CADAVER.ico"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CADAVER" "DisplayName" "CADAVER"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CADAVER" "DisplayVersion" "0.1.2"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CADAVER" "DisplayVersion" "0.1.3"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CADAVER" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
