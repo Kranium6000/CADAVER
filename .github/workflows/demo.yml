@@ -1,0 +1,29 @@
+name: Record CADAVER demo
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['demo/**','.github/workflows/demo.yml']
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-save three@0.160.1 playwright-core@1.52.0 @ffmpeg-installer/win32-x64@4.1.0
+          Copy-Item node_modules/three/build/three.min.js ui/
+          Invoke-WebRequest https://files.openscad.org/snapshots/OpenSCAD-2026.12.14-x86-64.zip -OutFile scad.zip
+          if ((Get-FileHash scad.zip).Hash -ne 'bb9f8a226025fe07044bef589f46daedc9416f756f602d642bb1ed3f5cfa200f') { throw 'Checksum mismatch' }
+          Expand-Archive scad.zip .
+          node demo/record.cjs
+          if ($LASTEXITCODE) { exit 1 }
+          & .\node_modules\@ffmpeg-installer\win32-x64\ffmpeg.exe -loglevel error -framerate 30 -i frames/%04d.jpg -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart CADAVER.mp4
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CADAVER-demo
+          path: CADAVER.mp4
