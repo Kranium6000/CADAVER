@@ -1,4 +1,4 @@
-# CADAVER 0.2.0
+# CADAVER 1.0.0
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
@@ -21,3 +21,11 @@ Render feedback estimates geometry time from previous runs for the current model
 Windows dialogs use the short identifier in the window title to locate the owning browser window. Keep CADAVER active while opening a file. The identifier is separate from the session token.
 
 Preview cache holds up to 24 meshes or 64 MiB per open document. Open or Apply clears it. Models using includes, external geometry or rands bypass it. Export always runs OpenSCAD again. Status time covers the individual preview job through mesh setup, excluding queue delay.
+
+## Editing and inspection
+
+- Shift-drag a slider to use tenths of its normal step. Undo (Ctrl+Z) and Redo (Ctrl+Y) keep 100 parameter edits. Text fields keep native keyboard undo. Switching variants, applying code and opening a file reset history.
+- Pin A captures current parameters in memory. Edit values and use A/B to swap. Diff shows the current solid minus the reference in green and the reverse in red. Exit Diff before export. Compare one part or all. Use standalone deterministic solid models with ordinary literal parameters. OpenSCAD evaluates two separate modules, so imported definitions, special root modifiers or complex scoping can be unsuitable. Differences are computed on release.
+- Tools includes finishes, point distance with axis components, and a print check. Solid volume assumes a closed, consistently oriented mesh. Overhang area is an estimate based on face normals. This does not predict support, infill, filament consumption or successful printing.
+- When the open SCAD file changes on disk, including in a locally synced Dropbox folder, use Reload to accept it. Only the main file is monitored. Save variants before reloading. Source edits remain in memory only.
+- Browser regression test on Linux: cargo build, then python tests/smoke.py with OpenSCAD on PATH, Playwright and Chromium installed. CHROMIUM may point to a local Chromium executable.

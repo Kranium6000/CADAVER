@@ -52,6 +52,10 @@ impl Project {
     fn side(&self) -> PathBuf {
         self.path.with_extension("cadaver.json")
     }
+    fn revision(&self) -> Result<String> {
+        let m = fs::metadata(&self.path)?;
+        Ok(format!("{:?}-{}", m.modified()?, m.len()))
+    }
     fn api(&mut self, route: &str, v: Value) -> Result<Vec<u8>> {
         match route {
             "open" | "init" => {
@@ -73,9 +77,10 @@ impl Project {
                 self.path = p;
                 self.last = None;
                 Ok(serde_json::to_vec(
-                    &json!({"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"variants":presets}),
+                    &json!({"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"revision":self.revision()?,"variants":presets}),
                 )?)
             }
+            "revision" => Ok(serde_json::to_vec(&self.revision()?)?),
             "variants" => {
                 let f = self.side();
                 let tmp = f.with_extension(format!("{}.tmp", nonce()));

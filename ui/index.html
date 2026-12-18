@@ -308,6 +308,12 @@
         animation: none;
       }
     }
+  #history {gap:5px;flex-wrap:wrap}
+    #history button {padding:6px 9px;font-size:13px}
+    #changes {white-space:pre-wrap;overflow-wrap:anywhere;color:#f5bc96;font-size:13px}
+    #legend, #reload {color:#ffd3ad;margin-bottom:12px}
+    #analysis {line-height:1.55;white-space:pre-line}
+    input[type=range] {touch-action:none}
   </style>
   <header>
     <img src="/favicon.ico" width="40" alt="" /><strong><b>CAD</b>AVER</strong
@@ -361,8 +367,10 @@
             value="2.1"
           />
         </div>
+        <div class="row">Finish <select id="finish"><option>Matte</option><option>Satin</option><option>Metal</option></select></div>
         <button id="measure">Measure two points</button>
         <p id="distance"></p>
+        <details><summary>Print check</summary><div id="analysis"></div></details>
       </div>
       <div id="source" hidden>
         <div class="row">
@@ -381,6 +389,17 @@
     </div>
     <aside>
       <h2>Parameters</h2>
+      <small style="display:block;margin:-6px 0 12px;color:#b8aca3">Shift + drag for fine adjustment</small>
+      <button id="reload" hidden>File changed · Reload</button>
+      <div class="row" id="history">
+        <button id="undo" disabled title="Undo · Ctrl Z">Undo</button>
+        <button id="redo" disabled title="Redo · Ctrl Y">Redo</button>
+        <button id="pin" title="Pin current parameters as reference">Pin A</button>
+        <button id="swap" disabled title="Swap current and reference">A/B</button>
+        <button id="diff" disabled>Diff</button>
+      </div>
+      <div id="legend" hidden>Green added · Red removed</div>
+      <div id="changes"></div>
       <div class="row">
         <select class="grow" id="variant"></select
         ><button id="save">Save variant</button>
