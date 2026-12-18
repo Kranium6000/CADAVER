@@ -27,7 +27,7 @@ const {execFileSync}=require("node:child_process");
       const raf=window.requestAnimationFrame.bind(window);
       window.requestAnimationFrame=f=>f.name==="step"?(window.tick=f,-1):raf(f);
       window.slider=document.querySelectorAll("#params input[type=range]")[2];
-      pitch=.49; yaw=.53; zoom=1.05; target.z=27; draw();
+      document.getElementById("source").hidden=true; pitch=.47; yaw=.53; zoom=.94; target.z=29; draw();
     });
     let n=0;
     async function snap(repeat=1){
