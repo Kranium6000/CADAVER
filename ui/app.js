@@ -364,6 +364,10 @@ function style() {
               (box.getSize(new V()).getComponent(i) * $("slice").value) / 100,
           ),
         ];
+  if (dragGhost) {
+    dragGhost.material.clippingPlanes = m.clippingPlanes;
+    for (const line of dragGhost.children) line.material.clippingPlanes = m.clippingPlanes;
+  }
   m.needsUpdate = true;
   key.intensity = +$("light").value;
   draw();
@@ -435,7 +439,8 @@ async function renderPart(id, draft, params, code, part, count) {
   };
   current = job;
   updateProgress();
-  const result = await api("render", { params, code }, (ratio) => {
+  job.ticket = crypto.randomUUID();
+  const result = await api("render", { params, code, ticket: job.ticket }, (ratio) => {
     if (job.bytes === null && owner === cache) {
       const dt = performance.now() - start;
       timings.set(
@@ -446,6 +451,7 @@ async function renderPart(id, draft, params, code, part, count) {
     job.bytes = ratio;
     updateProgress();
   });
+  job.ticket = null;
   const limit = 64 * 1024 * 1024;
   if (reusable && owner === cache && result.byteLength <= limit) {
     while (cache.size >= 24 || cacheBytes + result.byteLength > limit) {
@@ -580,6 +586,39 @@ function clearPending() {
   clearInterval(pulse);
   current=null;
 }
+// Keep the full-detail surface fixed in model coordinates across draft frames.
+let dragGhost;
+function clearBaseline() {
+  if (!dragGhost) return;
+  scene.remove(dragGhost);
+  dragGhost.children.forEach(line => {
+    line.geometry.dispose();
+    line.material.dispose();
+  });
+  dragGhost.material.dispose(); // geometry belongs to previousFull
+  dragGhost = null;
+}
+function showBaseline() {
+  if (dragGhost) return;
+  const tint = 0xff9182;
+  dragGhost = new T.Mesh(previousFull, new T.MeshBasicMaterial({
+    color: tint, transparent: true, opacity: 0.18, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  }));
+  dragGhost.renderOrder = 4;
+  // Suppress triangulation lines. Bound the temporary edge map on dense models.
+  if (previousFull.attributes.position.count <= 300000) {
+    const outline = new T.LineSegments(new T.EdgesGeometry(previousFull, 24),
+      new T.LineBasicMaterial({color: tint, transparent: true, opacity: 0.47,
+        depthTest: false, depthWrite: false}));
+    outline.renderOrder = 5;
+    dragGhost.add(outline);
+  } else {
+    dragGhost.material.depthTest = false;
+    dragGhost.material.opacity = 0.1;
+  }
+  scene.add(dragGhost);
+}
 function display(buff, reset, added = null, draft = false) {
   const b = new DataView(buff),
     n = b.getUint32(80, true);
@@ -654,8 +693,11 @@ function display(buff, reset, added = null, draft = false) {
     target.copy(center);
     zoom = 1;
   }
+  const changed = draft && !reset && previousFull && JSON.stringify(params)!==fullValues;
+  if (changed) showBaseline();
+  else clearBaseline();
   style();
-  if (draft && !reset && previousFull && JSON.stringify(params)!==fullValues) {
+  if (changed) {
     paintChanges(previousFull,g).catch(error=>console.warn("Change overlay unavailable",error));
   }
   if (!draft || reset) {
@@ -692,7 +734,14 @@ function preview(draft = false, detail) {
   feedback(draft ? "Previewing" : "Rendering", detail || "Model");
   if (!draft || JSON.stringify(params)===fullValues) hideInk();
   markPending();
-  if (!draft) generation++;
+  // Let intermediate drafts finish during a continuous drag to avoid starvation.
+  if (!draft || (busy && current && !current.draft && current.id === version)) {
+    generation++;
+    if (busy && current?.ticket) {
+      api("cancel/" + current.ticket).catch(() => {});
+      current.ticket = null;
+    }
+  }
   const id = ++version;
   pending = { id, draft, epoch: generation };
   $("slicer").hidden = true;
@@ -780,6 +829,7 @@ async function run() {
     } catch (e) {
       if (id === version) {
         clearPending();
+        clearBaseline();
         feedback("Failed");
         msg(e.message);
         if (mesh) mesh.visible = false;
