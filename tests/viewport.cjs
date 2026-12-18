@@ -1,0 +1,36 @@
+// Exercise the shipped UI with two real OpenSCAD meshes in headless Edge.
+const {chromium} = require("playwright-core");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+(async()=>{
+  const browser = await chromium.launch({channel:"msedge",args:["--enable-unsafe-swiftshader","--use-angle=swiftshader"]});
+  try {
+    const page = await browser.newPage({reducedMotion:"no-preference"});
+    const errors = [];
+    page.on("pageerror", e=>{ errors.push(e); console.error(e); });
+    await page.route("http://127.0.0.1/**", route=>{
+      const r=route.request(), key=new URL(r.url()).pathname.slice(1);
+      if(["","app.js","three.js"].includes(key)) return route.fulfill({path:"ui/"+(key||"index.html")});
+      if(key==="init") return route.fulfill({json:{name:"Tray",code:fs.readFileSync("Tray.scad","utf8"),variants:{}}});
+      if(key==="render") return route.fulfill({path:r.postDataJSON().params.height===50?"raised.stl":"smoke.stl"});
+      return route.fulfill({status:204});
+    });
+    await page.goto("http://127.0.0.1/");
+    await page.waitForFunction("!!previousFull && !busy");
+    await page.evaluate(()=>{
+      const slider=document.querySelectorAll("#params input[type=range]")[2];
+      slider.value=50;
+      slider.dispatchEvent(new Event("input"));
+    });
+    await page.waitForFunction("!!dragGhost && !busy");
+    await page.evaluate(()=>{
+      window.seenMotion=false;
+      const check=()=>{ if(stopMotion) window.seenMotion=true; else requestAnimationFrame(check) };
+      check();
+      document.querySelectorAll("#params input[type=range]")[2].dispatchEvent(new Event("change"));
+    });
+    await page.waitForFunction("window.seenMotion && !stopMotion && !dragGhost && !busy");
+    assert.equal(await page.evaluate("params.height"),50);
+    assert.deepEqual(errors,[]);
+  } finally {await browser.close();}
+})().catch(e=>{console.error(e); process.exitCode=1;});
