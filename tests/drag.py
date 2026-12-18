@@ -18,6 +18,8 @@ with sync_playwright() as pw:
     t.mouse.down()
     t.mouse.move(x+50,y,steps=4)
     t.wait_for_function('!busy && !!inkTimer')
+    assert t.evaluate("dragGhost.geometry === previousFull && mesh.geometry !== previousFull")
+    t.evaluate("window.originalGhost=dragGhost")
     print(t.inner_text('#dims'))
     a=t.evaluate('ink.toDataURL()')
     t.wait_for_timeout(300)
@@ -25,6 +27,7 @@ with sync_playwright() as pw:
     if os.getenv('SHOT'): t.screenshot(path=os.environ['SHOT'])
     t.mouse.move(x+65,y)
     t.wait_for_function('!busy && !!inkTimer')
+    assert t.evaluate("dragGhost === window.originalGhost")
     t.mouse.move(x,y)
     for _ in range(4):
         value=t.evaluate("params.height")
@@ -36,6 +39,7 @@ with sync_playwright() as pw:
     t.wait_for_function('!busy && !!inkTimer')
     t.mouse.up()
     t.wait_for_function('!busy && !inkTimer && document.querySelector("#msg").textContent.includes("Ready")')
+    assert t.evaluate("!dragGhost && !scene.children.includes(window.originalGhost)")
     print(t.inner_text('#msg'))
     t.close()
     assert p.wait(timeout=6)==0

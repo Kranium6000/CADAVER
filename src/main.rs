@@ -43,7 +43,51 @@ use dialog::pick;
 fn pick(_: &str, _: &str, _: &str) -> Result<PathBuf> {
     Err("File picker requires Windows".into())
 }
+// A cancellation can arrive before its preview is dequeued. Keep only recent
+// tickets and scope them to the window. Exports never consult this queue.
+type Stops = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(String, String)>>>;
+fn take_stop(stops: &Stops, window: &str, ticket: &str) -> bool {
+    let mut list = stops.lock().unwrap();
+    if let Some(i) = list.iter().position(|(w,t)| w == window && t == ticket) {
+        list.remove(i);
+        return true;
+    }
+    false
+}
+
+fn preview_output(c: &mut Command, stop: impl Fn() -> bool) -> Result<std::process::Output> {
+    use std::process::Stdio;
+    if stop() { return Err("Preview superseded".into()); }
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    // Drain diagnostics while polling so large OpenSCAD logs cannot block exit.
+    let mut pipe = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let status = loop {
+        if let Some(status) = child.try_wait()? { break status; }
+        if stop() {
+            // openscad.com can launch openscad.exe on Windows.
+            #[cfg(windows)]
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                let _ = command(PathBuf::from(root).join("System32/taskkill.exe"))
+                    .args(["/T","/F","/PID"]).arg(child.id().to_string())
+                    .stdout(Stdio::null()).stderr(Stdio::null()).status();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err("Preview superseded".into());
+        }
+        std::thread::sleep(Duration::from_millis(12));
+    };
+    let stderr = reader.join().map_err(|_| "Reading OpenSCAD diagnostics failed")??;
+    Ok(std::process::Output { status, stderr, stdout: Vec::new() })
+}
+
 struct Project {
+    stops: Stops,
     window: String,
     path: PathBuf,
     last: Option<PathBuf>,
@@ -101,7 +145,7 @@ impl Project {
                 let id = nonce();
                 let src = dir.join(format!(".cadaver-{id}.scad"));
                 let target = std::env::temp_dir().join(format!("{id}.stl"));
-                fs::write(&src, v["code"].as_str().ok_or("Missing source")?)?;
+
                 let mut c = command(if cfg!(windows) {
                     home().join("OpenSCAD-2026.12.14-x86-64/openscad.com")
                 } else {
@@ -116,8 +160,16 @@ impl Project {
                     }
                     c.arg("-D").arg(format!("{k}={val}"));
                 }
-                let output = c.arg(&src).output();
+                fs::write(&src, v["code"].as_str().ok_or("Missing source")?)?;
+                c.arg(&src);
+                let output = if route == "render" {
+                    let ticket = v["ticket"].as_str().unwrap_or("");
+                    preview_output(&mut c, || take_stop(&self.stops, &self.window, ticket))
+                } else {
+                    c.output().map_err(Into::into)
+                };
                 let _ = fs::remove_file(src);
+                if output.is_err() { let _ = fs::remove_file(&target); }
                 let out = output?;
                 let data = fs::read(&target);
                 let _ = fs::remove_file(target);
@@ -216,6 +268,7 @@ fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("Tray.scad"));
     let mut project = Project {
+        stops: Stops::default(),
         window: String::new(),
         path: std::path::absolute(path)?,
         last: None,
@@ -275,6 +328,29 @@ fn main() -> Result<()> {
         println!("{url}");
         None
     };
+    // Receive cancellation even when the serial project loop is busy in OpenSCAD.
+    let (send, incoming) = std::sync::mpsc::channel();
+    let expected = token.clone();
+    let address = host.clone();
+    let stops = project.stops.clone();
+    std::thread::spawn(move || {
+        for req in server.incoming_requests() {
+            if let Some(ticket) = req.url().strip_prefix("/cancel/") {
+                let header = |key: &'static str| req.headers().iter()
+                    .find(|h| h.field.equiv(key)).map(|h| h.value.as_str()).unwrap_or("");
+                let window = header("X-Window");
+                let valid = req.method().as_str() == "POST" && header("Host") == address
+                    && header("X-Cadaver") == expected && !window.is_empty()
+                    && window.len() <= 64 && ticket.len() == 36;
+                if valid {
+                    let mut list = stops.lock().unwrap();
+                    if list.len() >= 128 { list.pop_front(); }
+                    list.push_back((window.to_owned(),ticket.to_owned()));
+                }
+                let _ = req.respond(Response::empty(if valid { 204 } else { 403 }));
+            } else if send.send(req).is_err() { break; }
+        }
+    });
     let mut fallback = cfg!(windows) && native.is_none();
     let mut last = Instant::now();
     let mut windows = std::collections::HashSet::<String>::new();
@@ -313,8 +389,10 @@ fn main() -> Result<()> {
         if closing.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) {
             break;
         }
-        let Some(mut req) = server.recv_timeout(Duration::from_millis(250))? else {
-            continue;
+        let mut req = match incoming.recv_timeout(Duration::from_millis(250)) {
+            Ok(req) => req,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(_) => break,
         };
         let header = |key: &'static str| {
             req.headers()
@@ -415,4 +493,28 @@ fn toolbar_uses_full_size_png() {
     assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(&png[16..24], b"\0\0\x01\0\0\0\x01\0");
     assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+}
+
+#[test]
+fn stops_are_window_and_job_specific() {
+    let stops = Stops::default();
+    stops.lock().unwrap().push_back(("a".into(), "1".into()));
+    assert!(!take_stop(&stops, "b", "1"));
+    assert!(!take_stop(&stops, "a", "2"));
+    assert!(take_stop(&stops, "a", "1"));
+    assert!(!take_stop(&stops, "a", "1"));
+}
+
+#[test]
+fn cancel_running_preview() {
+    if std::env::var_os("CADAVER_TEST_CHILD").is_some() {
+        std::thread::sleep(Duration::from_secs(12));
+        return;
+    }
+    let mut c = command(std::env::current_exe().unwrap());
+    c.arg("cancel_running_preview").env("CADAVER_TEST_CHILD", "yes");
+    let start = Instant::now();
+    let err = preview_output(&mut c, || start.elapsed() > Duration::from_millis(200)).unwrap_err();
+    assert_eq!(err.to_string(), "Preview superseded");
+    assert!(start.elapsed() < Duration::from_secs(8));
 }

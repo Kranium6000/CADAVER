@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v1.0.4 after tests
+        description: Publish v1.0.5 after tests
         type: boolean
         default: true
   push:
@@ -43,6 +43,10 @@ jobs:
           Expand-Archive scad.zip .
           & .\OpenSCAD-2026.12.14-x86-64\openscad.com --backend Manifold --export-format binstl -o smoke.stl Tray.scad
           if ($LASTEXITCODE -or !(Test-Path smoke.stl)) { throw 'OpenSCAD smoke test failed' }
+          node --check ui/app.js
+          if ($LASTEXITCODE) { exit 1 }
+          node tests/ghost.cjs
+          if ($LASTEXITCODE) { exit 1 }
           cargo test --locked
           if ($LASTEXITCODE) { exit 1 }
           cargo build --locked --release
@@ -86,8 +90,8 @@ jobs:
           path: OpenSCAD-source
           submodules: recursive
           persist-credentials: false
-      - name: Publish v1.0.4 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.4')
+      - name: Publish v1.0.5 once
+        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.5')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,5 +101,5 @@ jobs:
           python -c "import tarfile,sys; f=tarfile.open(sys.argv[1],'w:gz',compresslevel=2); f.add('OpenSCAD-source',filter=lambda i: None if '.git' in i.name.split('/') else i); f.close()" $archive
           if ($LASTEXITCODE -or !(Test-Path $archive)) { throw 'Source archive creation failed' }
           Get-Item $archive
-          Write-Host "Publishing v1.0.4"
-          gh release create v1.0.4 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.4' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.4.md
+          Write-Host "Publishing v1.0.5"
+          gh release create v1.0.5 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.5' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.5.md
