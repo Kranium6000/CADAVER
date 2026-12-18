@@ -12,7 +12,7 @@ const {execFileSync}=require("node:child_process");
       const r=route.request(), key=new URL(r.url()).pathname.slice(1);
       if(["","app.js","three.js"].includes(key)) return route.fulfill({path:"ui/"+(key==="three.js"?"three.min.js":key||"index.html")});
       if(key==="portrait.png") return route.fulfill({contentType:"image/png",body:ico.subarray(ico.readUInt32LE(18),ico.readUInt32LE(18)+ico.readUInt32LE(14))});
-      if(key==="init") return route.fulfill({json:{name:"Tray",code:fs.readFileSync("Tray.scad","utf8"),variants:{},resume:{parts:["Tray"]}}});
+      if(key==="init") return route.fulfill({json:{name:"Tray",code:fs.readFileSync("Tray.scad","utf8"),variants:{},resume:{code:fs.readFileSync("Tray.scad","utf8"),parts:["Tray"]}}});
       if(key==="render") {
         const {params}=r.postDataJSON();
         const args=Object.entries(params).flatMap(([k,v])=>["-D",k+"="+JSON.stringify(v)]);
