@@ -1,0 +1,58 @@
+// Fixed-time capture for reproducible playback even under software WebGL.
+const {chromium}=require("playwright-core"), fs=require("fs");
+const {execFileSync}=require("node:child_process");
+(async()=>{
+  fs.mkdirSync("frames",{recursive:true});
+  const ico=fs.readFileSync("CADAVER.ico");
+  const browser=await chromium.launch({channel:"msedge",args:["--enable-unsafe-swiftshader","--use-angle=swiftshader"]});
+  try {
+    const p=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:"no-preference"});
+    p.on("pageerror",console.error);
+    await p.route("http://127.0.0.1/**",route=>{
+      const r=route.request(), key=new URL(r.url()).pathname.slice(1);
+      if(["","app.js","three.js"].includes(key)) return route.fulfill({path:"ui/"+(key==="three.js"?"three.min.js":key||"index.html")});
+      if(key==="portrait.png") return route.fulfill({contentType:"image/png",body:ico.subarray(ico.readUInt32LE(18),ico.readUInt32LE(18)+ico.readUInt32LE(14))});
+      if(key==="init") return route.fulfill({json:{name:"Tray",code:fs.readFileSync("Tray.scad","utf8"),variants:{},resume:{parts:["Tray"]}}});
+      if(key==="render") {
+        const {params}=r.postDataJSON();
+        const args=Object.entries(params).flatMap(([k,v])=>["-D",k+"="+JSON.stringify(v)]);
+        execFileSync("OpenSCAD-2026.12.14-x86-64/openscad.com",["--backend","Manifold","--export-format","binstl","-o","demo.stl",...args,"Tray.scad"],{stdio:"pipe"});
+        return route.fulfill({body:fs.readFileSync("demo.stl")});
+      }
+      return route.fulfill({status:204});
+    });
+    await p.goto("http://127.0.0.1/");
+    await p.waitForFunction("!!previousFull && !busy");
+    await p.evaluate(()=>{
+      const raf=window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame=f=>f.name==="step"?(window.tick=f,-1):raf(f);
+      window.slider=document.querySelectorAll("#params input[type=range]")[2];
+      pitch=.49; yaw=.53; zoom=1.05; target.z=27; draw();
+    });
+    let n=0;
+    async function snap(repeat=1){
+      const jpg=await p.screenshot({type:"jpeg",quality:95});
+      while(repeat--) fs.writeFileSync("frames/"+String(n++).padStart(4,"0")+".jpg",jpg);
+    }
+    await p.waitForTimeout(1000);
+    await snap(22);
+    for(const goal of [60,22]){
+      const from=await p.evaluate(()=>params.height);
+      for(let j=1;j<=16;j++){
+        await p.evaluate(h=>{window.slider.value=h;window.slider.dispatchEvent(new Event("input"));},Math.round(from+(goal-from)*j/16));
+        await p.waitForFunction("!!dragGhost && !busy");
+        await p.waitForTimeout(90);
+        await snap(2);
+      }
+      console.log("Held",goal,await p.evaluate(()=>!!inkTimer));
+      for(let j=0;j<8;j++){await p.waitForTimeout(50);await snap(2);}
+      await p.evaluate(()=>{window.tick=null;window.slider.dispatchEvent(new Event("change"));});
+      await p.waitForFunction("!!window.tick && !busy");
+      for(let j=0;j<=26;j++){
+        await p.evaluate(t=>window.tick(t),1000+j*1000/30);
+        await snap();
+      }
+      await snap(23);
+    }
+  } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
