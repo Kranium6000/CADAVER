@@ -275,7 +275,8 @@ $("projection").onclick = () => {
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   if (drag || e.button > 2) return;
-  if (measuring && mesh && e.button === 0) {
+  if (measuring && mesh?.visible && !busy && e.button === 0) {
+    if ($("axis").selectedIndex) return msg("Turn off Section before measuring");
     const p = hit(e, mesh, camera)?.point;
     if (!p) return;
     points.push(p);
@@ -287,7 +288,8 @@ canvas.onpointerdown = (e) => {
       );
       line.renderOrder = 10;
       scene.add(line);
-      $("distance").textContent = points[0].distanceTo(p).toFixed(2) + " mm";
+      $("distance").textContent = points[0].distanceTo(p).toFixed(2) + " mm · " +
+        p.clone().sub(points[0]).toArray().map((n,i)=>"XYZ"[i]+" "+Math.abs(n).toFixed(2)).join(" / ");
       measuring = false;
       draw();
     }
@@ -358,8 +360,10 @@ $("measure").onclick = () => {
 function style() {
   if (!mesh) return;
   let m = mesh.material;
-  m.color.set($("over").checked ? "white" : $("color").value);
-  m.vertexColors = $("over").checked;
+  m.vertexColors = mesh.userData.diff || $("over").checked;
+  m.color.set(m.vertexColors ? "white" : $("color").value);
+  m.roughness = [0.83,0.38,0.3][$("finish").selectedIndex];
+  m.metalness = $("finish").selectedIndex === 2 ? 0.53 : 0;
   m.wireframe = $("wire").checked;
   m.transparent = $("ghost").checked;
   m.opacity = m.transparent ? 0.4 : 1;
@@ -513,7 +517,7 @@ function clearPending() {
   signal.value = -1;
   fraction.value = 0;
 }
-function display(buff, reset) {
+function display(buff, reset, added = null) {
   const b = new DataView(buff),
     n = b.getUint32(80, true);
   if (!n || 84 + n * 50 !== buff.byteLength) throw Error("Invalid STL");
@@ -538,6 +542,17 @@ function display(buff, reset) {
       colors[j + 1] = 0.055;
       colors[j + 2] = 0.01;
     }
+  if (added !== null) {
+    for(let i=0;i<colors.length;i+=3) {
+      colors[i]=i<added*9?0.04:1;
+      colors[i+1]=i<added*9?0.85:0.045;
+      colors[i+2]=i<added*9?0.28:0.02;
+    }
+  }
+  $("analysis").textContent = added === null ?
+    (parts.length > 1 && parts.filter(p=>p.checked).length > 1 ?
+      "Assembly bounds · select one part for individual fit\n" : "") + printStats(pos,dims)
+    : "Exit Diff to inspect the model";
   g.setAttribute("color", new T.BufferAttribute(colors, 3));
   clearMeasure();
   if (mesh) {
@@ -551,6 +566,7 @@ function display(buff, reset) {
   );
   mesh.material.onBeforeCompile = signalShader;
   mesh.castShadow = mesh.receiveShadow = true;
+  mesh.userData.diff = added !== null;
   scene.add(mesh);
   grid.position.set(0, 0, box.min.z - 0.08);
   floor.position.copy(grid.position);
@@ -633,6 +649,12 @@ async function run() {
       const code = project.code;
       const count =
         list.length > 1 && list.length < parts.length ? list.length : 1;
+      if (difference) {
+        if (count > 1) throw Error("Compare one part or all parts");
+        if (draft) { feedback("Preview","Release to compare"); continue; }
+        await compareMeshes(code,p,id);
+        continue;
+      }
       let buf = await renderPart(id, draft, p, code, 0, count);
       if (list.length > 1 && list.length < parts.length) {
         const buffers = [buf];
@@ -681,6 +703,7 @@ async function run() {
         feedback("Failed");
         msg(e.message);
         if (mesh) mesh.visible = false;
+        $("analysis").textContent = "Preview unavailable";
         $("dims").textContent = "";
         draw();
       }
@@ -698,7 +721,171 @@ function option(sel, label, value) {
   let o = add(sel, "option", label);
   o.value = value;
 }
+const past = [], future = [], setters = new Map();
+let baseline, committed, difference = "", revision, checking = false;
+function snapshot() { return {...params}; }
+function buttons() {
+  $("undo").disabled = !past.length;
+  $("redo").disabled = !future.length;
+  $("swap").disabled = $("diff").disabled = !baseline;
+  $("diff").textContent = difference ? "Exit diff" : "Diff";
+  $("changes").textContent = baseline ? Object.keys(params)
+    .filter(k => params[k] !== baseline[k])
+    .map(k => k + "  " + baseline[k] + " → " + params[k]).join("\n") || "Matches reference" : "";
+}
+function commitEdit() {
+  if (committed && Object.keys(params).some(k => params[k] !== committed[k])) {
+    past.push(committed);
+    if (past.length > 100) past.shift();
+    future.length = 0;
+  }
+  committed = snapshot();
+  buttons();
+}
+function restore(state) {
+  for (const [k, set] of setters) set(state[k]);
+  committed = snapshot();
+  buttons();
+  preview();
+}
+function travel(from, to) {
+  commitEdit();
+  if (!from.length) return;
+  to.push(committed);
+  restore(from.pop());
+}
+$("undo").onclick = () => travel(past, future);
+$("redo").onclick = () => travel(future, past);
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && measuring) { clearMeasure(); draw(); return; }
+  if (!e.ctrlKey || e.altKey || e.target.matches("textarea,input[type=text],input[type=number]")) return;
+  const k = e.key.toLowerCase();
+  if (k === "z" || k === "y") {
+    e.preventDefault();
+    (k === "y" || e.shiftKey ? $("redo") : $("undo")).click();
+  }
+});
+$("pin").onclick = () => { baseline = snapshot(); buttons(); if (difference) preview(); };
+$("swap").onclick = () => {
+  const other = baseline;
+  baseline = snapshot();
+  for (const [k,set] of setters) set(other[k]);
+  commitEdit();
+  preview();
+};
+$("diff").onclick = () => {
+  difference = difference ? "" : "active";
+  $("legend").hidden = !difference;
+  $("export").title = difference ? "Exit Diff to export" : "";
+  buttons();
+  preview();
+};
+function comparisonCode(code, state) {
+  // Scope two copies separately. OpenSCAD applies the last assignments in each scope.
+  const body = (name, data) => "module "+name+"(){\n"+code+"\n"+
+    Object.entries(data).map(([k,v])=>k+"="+JSON.stringify(v)+";").join("\n")+"\n}\n";
+  return body("cad_current",state) + body("cad_reference",{...state,...baseline});
+}
+function fineDrag(slider, sync, refresh) {
+  slider.title = "Shift + drag for 10× finer steps";
+  const normalStep = +slider.step;
+  let start;
+  slider.addEventListener("pointerdown", e => {
+    if (!e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    slider.setPointerCapture(e.pointerId);
+    start = {id:e.pointerId,x:e.clientX,value:+slider.value,step:normalStep};
+    slider.step = start.step / 10;
+  });
+  slider.onpointermove = e => {
+    if (start?.id !== e.pointerId) return;
+    const value = start.value + Math.round((e.clientX-start.x)/4)*start.step/10;
+    slider.value = value;
+    if (+slider.value === start.last) return;
+    start.last = +slider.value;
+    sync(+slider.value);
+    refresh(true);
+  };
+  slider.onlostpointercapture = e => {
+    if (start?.id !== e.pointerId) return;
+    slider.step = start.step;
+    start = null;
+    commitEdit();
+    refresh();
+  };
+}
+$("reload").onclick = () => {
+  if (confirm("Reload from disk? Unsaved edits and history will be discarded."))
+    fileAction(() => load("init"));
+};
+setInterval(async () => {
+  if (checking || !revision || busy || document.hidden || $("open").disabled) return;
+  checking = true;
+  const doc = project;
+  try {
+    const stamp = await api("revision");
+    if (doc === project) $("reload").hidden = stamp === revision;
+  } catch { if (doc === project) msg("Source file unavailable"); }
+  finally { checking = false; }
+}, 2500);
+async function compareMeshes(code,p,id) {
+  if (/\b(use|include|rands)\b/.test(code)) throw Error("Diff requires a deterministic standalone model");
+  const source = comparisonCode(code,p);
+  const chunks = [];
+  for (const pair of ["cad_current();cad_reference();","cad_reference();cad_current();"]) {
+    if (id !== version) return;
+    try {
+      chunks.push(await renderPart(id,false,{},source+"difference(){"+pair+"}",chunks.length,2));
+    } catch (e) {
+      if (!/Current top level object is empty/i.test(e.message) ||
+          e.message.split("\n").some(l=>l.includes("ERROR:")&&!l.includes("object is empty"))) throw e;
+      chunks.push(new ArrayBuffer(84));
+    }
+  }
+  if (id !== version) return;
+  const [a,b]=chunks, bytes=new Uint8Array(a.byteLength+b.byteLength-84);
+  bytes.set(new Uint8Array(a));
+  bytes.set(new Uint8Array(b,84),a.byteLength);
+  new DataView(bytes.buffer).setUint32(80,(bytes.byteLength-84)/50,true);
+  clearPending();
+  if (bytes.length===84) {
+    if (mesh) mesh.visible=false;
+    clearMeasure();
+    $("dims").textContent="";
+    $("analysis").textContent="No difference";
+    draw();
+    msg("No solid difference detected");
+  } else {
+    display(bytes.buffer,reset,(a.byteLength-84)/50);
+    reset=false;
+    msg("Difference · green added / red removed");
+  }
+  feedback("Updated");
+}
+function printStats(pos,dims) {
+  let volume=0, area=0, steep=0;
+  const a=new V(),b=new V(),c=new V(),normal=new V();
+  for(let i=0;i<pos.length;i+=9) {
+    a.fromArray(pos,i);
+    b.fromArray(pos,i+3).sub(a);
+    c.fromArray(pos,i+6).sub(a);
+    normal.crossVectors(b,c);
+    const length=normal.length();
+    area+=length;
+    volume+=a.dot(normal);
+    if(normal.z < -0.707107*length && Math.max(pos[i+2],pos[i+5],pos[i+8])>box.min.z+0.01) steep+=length;
+  }
+  return ["Kobra S1 · "+(Math.max(...dims.toArray())>250.001?"Exceeds 250 mm":"Within 250 mm per axis"),
+    "Solid volume ≈ "+(Math.abs(volume)/6000).toFixed(2)+" cm³",
+    "Surface ≈ "+(area/200).toFixed(1)+" cm²",
+    "Overhangs >45° ≈ "+(100*steep/(area||1)).toFixed(1)+"% of area",
+    "Current preview · assumes a closed mesh"].join("\n");
+}
+
 function controls(saved = {}) {
+  setters.clear();
+  past.length = future.length = 0;
+  committed = null;
   let root = $("params");
   root.replaceChildren();
   $("parts").replaceChildren();
@@ -796,7 +983,12 @@ function controls(saved = {}) {
       if (slider) slider.value = x;
       input.classList.toggle("changed", x !== initial);
     }
+    setters.set(k,sync);
     sync(val);
+    input.onchange = () => {
+      if (numeric && input.value === "") sync(params[k]);
+      commitEdit();
+    };
     const refresh = (draft = false) =>
       preview(draft, label.textContent + "  " + params[k]);
     input.oninput = () => {
@@ -815,12 +1007,14 @@ function controls(saved = {}) {
         sync(+slider.value);
         refresh(true);
       };
-      slider.onchange = () => refresh();
+      slider.onchange = () => { commitEdit(); refresh(); };
+      fineDrag(slider,sync,refresh);
     }
     let back = add(row, "button", "↺");
     back.title = "Reset " + k;
     back.onclick = () => {
       sync(initial);
+      commitEdit();
       refresh();
     };
   }
@@ -830,6 +1024,7 @@ function controls(saved = {}) {
       "small",
       "No editable literals found. Use Code to adjust this model.",
     );
+  commitEdit();
   reset = true;
   preview();
 }
@@ -857,6 +1052,12 @@ $("save").onclick = async () => {
 };
 async function load(route) {
   project = await api(route);
+  revision = project.revision;
+  $("reload").hidden = true;
+  baseline = null;
+  difference = "";
+  $("legend").hidden = true;
+  $("export").title = "";
   resetCache();
   $("code").value = project.code;
   $("source").hidden = true;
@@ -885,6 +1086,10 @@ $("edit").onclick = () => {
   $("source").hidden = !$("source").hidden;
 };
 $("apply").onclick = () => {
+  baseline = null;
+  difference = "";
+  $("legend").hidden = true;
+  $("export").title = "";
   resetCache();
   project.code = $("code").value;
   variants();
@@ -892,6 +1097,7 @@ $("apply").onclick = () => {
   $("source").hidden = true;
 };
 async function exportModel() {
+  if (difference) return msg("Exit Diff to export the current model");
   let list = parts.length
     ? parts.filter((p) => p.checked).map((p) => p.value)
     : [null];

@@ -1,0 +1,71 @@
+"""Run after cargo build with OpenSCAD on PATH and Chromium available."""
+import os, subprocess, tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+    path=Path(tmp)/"Box.scad"
+    path.write_text("width=20; // [1:1:100]\ncube([width,20,20]);")
+    b=pw.chromium.launch(executable_path=os.getenv("CHROMIUM"),args=["--enable-unsafe-swiftshader","--use-gl=angle","--use-angle=swiftshader"])
+    proc=subprocess.Popen(["target/debug/cadaver",path],stdout=subprocess.PIPE,text=True)
+    t=b.new_page()
+    t.set_default_timeout(10000)
+    errors=[]
+    t.on("pageerror",lambda e: errors.append(str(e)))
+    t.goto(proc.stdout.readline().strip())
+    def check(width=None):
+        t.wait_for_function("project && !busy")
+        print(t.inner_text("#msg"),t.inner_text("#dims"),errors)
+        if width is not None: assert t.inner_text("#dims").startswith(str(width)+" ×")
+        assert not errors
+    def change(n):
+        t.fill("#param-width",str(n))
+        t.press("#param-width","Tab")
+        check(n)
+    check(20)
+    assert "8.00 cm" in t.text_content("#analysis")
+    t.click("#pin")
+    change(30)
+    for action,width in [("undo",20),("redo",30),("swap",20),("swap",30),("diff",10)]:
+        t.click("#"+action)
+        check(width)
+    assert t.evaluate("mesh.geometry.attributes.color.array[1] > .8")
+    t.click("#swap")
+    check(10)
+    assert t.evaluate("mesh.geometry.attributes.color.array[0]===1")
+    t.click("#diff")
+    check(20)
+    slider=t.locator("#params input[type=range]").bounding_box()
+    t.keyboard.down("Shift")
+    t.mouse.move(slider["x"]+10,slider["y"]+5)
+    t.mouse.down()
+    t.mouse.move(slider["x"]+30,slider["y"]+5,steps=4)
+    t.mouse.up()
+    t.keyboard.up("Shift")
+    check(20.5)
+    t.keyboard.press("Control+z")
+    check(20)
+    path.write_text("cube(40);")
+    t.wait_for_selector("#reload")
+    t.on("dialog",lambda dialog:dialog.accept())
+    t.click("#reload")
+    check(40)
+    path.write_text(Path("Tray.scad").read_text())
+    t.wait_for_selector("#reload")
+    t.click("#reload")
+    check(120)
+    t.click("#pin")
+    change(135)
+    t.click("#diff")
+    check()
+    assert "Difference" in t.inner_text("#msg")
+    t.click("#diff")
+    check(135)
+    t.locator("#parts input").last.uncheck()
+    check(135)
+    assert t.inner_text("#dims").endswith("30 mm")
+    t.click("#tool")
+    t.select_option("#finish","Metal")
+    assert t.evaluate("mesh.material.metalness") > 0
+    t.close()
+    assert proc.wait(timeout=6)==0
+    print("PASS")

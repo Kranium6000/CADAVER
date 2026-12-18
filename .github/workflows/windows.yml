@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.2.0 after tests
+        description: Publish v1.0.0 after tests
         type: boolean
         default: true
   push:
@@ -57,12 +57,25 @@ jobs:
           $exe = "$env:LOCALAPPDATA\Programs\CADAVER\cadaver.exe"
           $p = Start-Process $exe -ArgumentList '--self-test' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Installed app self-test failed' }
+          $window = Start-Process $exe -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Milliseconds 500
+              $hostWindow = Get-Process -Name Window -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match '^CADAVER \[[a-f0-9]{8}\]' } | Select-Object -First 1
+            } until ($hostWindow -or (Get-Date) -gt $deadline)
+            if (!$hostWindow) { throw 'WebView2 window did not initialize' }
+            if (!$hostWindow.CloseMainWindow()) { throw 'Window close failed' }
+            if (!$window.WaitForExit(20000)) { throw 'CADAVER did not exit' }
+          } finally {
+            if (!$window.HasExited) { Stop-Process -Id $window.Id -Force }
+          }
           $hash = (Get-FileHash CADAVER-Setup.exe).Hash.ToLower()
           "$hash  CADAVER-Setup.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
-      - name: Publish v0.2.0 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v0.2.0')
+      - name: Publish v1.0.0 once
+        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.0')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.2.0 CADAVER-Setup.exe SHA256SUMS.txt --title 'CADAVER v0.2.0' --target "$env:GITHUB_SHA" --notes-file releases/v0.2.0.md
+          gh release create v1.0.0 CADAVER-Setup.exe SHA256SUMS.txt --title 'CADAVER v1.0.0' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.0.md
