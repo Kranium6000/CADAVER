@@ -1,4 +1,4 @@
-# CADAVER 1.0.6
+# CADAVER 1.0.7
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 

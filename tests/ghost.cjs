@@ -30,6 +30,24 @@ old.max.z=30;
 const exact = g.attributes.position.array.slice();
 eval(source.slice(source.indexOf("function minJerk("),source.indexOf("// Keep the full-detail")) + `
 assert.equal(minJerk(.5),.5);
+const slider={min:0,max:100,value:10};
+sampleStroke(slider,0,true);
+slider.value=40;
+sampleStroke(slider,100);
+latchStroke(102);
+assert.equal(releaseSpeed,1);
+sampleStroke(slider,200,true);
+slider.value=45;
+sampleStroke(slider,300);
+latchStroke(900);
+assert.ok(releaseSpeed < .01);
+for(const speed of [0,1]){
+  const run=impact(speed);
+  const vals=[.033,.067,.1,.133,.167,.2,.3,.4,.58].map(t=>run(t));
+  console.log(speed,vals.map(pair=>pair.map(n=>n.toFixed(2))));
+  assert.ok(vals[0][0]>0 && vals[2][0]<0);
+  assert.ok(vals.at(-1).every(v=>Math.abs(v)<.012));
+}
 for(const interrupt of [true,false]){
   settle(old,g.boundingBox,g);
   next(0);
