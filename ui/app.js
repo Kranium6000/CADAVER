@@ -586,6 +586,136 @@ function clearPending() {
   clearInterval(pulse);
   current=null;
 }
+// Minimum-jerk travel followed by a much smaller return stroke.
+function minJerk(t) {
+  t = Math.max(0, Math.min(1, t));
+  return t*t*t*(10 + t*(-15 + 6*t));
+}
+let stopMotion, sliderGesture = false;
+function settle(oldBox, lastBox, geometry) {
+  if (still.matches || measuring || $("axis").selectedIndex || $("over").checked ||
+      (!$("flex").checked && !$("chips").checked)) return;
+  const end = geometry.boundingBox;
+  const span = end.getSize(new V()).length();
+  const attr = geometry.attributes.position;
+  if (!span || attr.count > 300000) return;
+  let axis = 0, side = 0, delta = 0;
+  for (let k=0;k<3;k++) for (const sign of [-1,1]) {
+    const edge = sign > 0 ? "max" : "min";
+    const change = end[edge].getComponent(k) - oldBox[edge].getComponent(k);
+    if (Math.abs(change) > Math.abs(delta)) {
+      axis = k; side = sign; delta = change;
+    }
+  }
+  if (Math.abs(delta) < span*0.0005) return;
+  const extent = end.getSize(new V()).getComponent(axis);
+  if (extent < 0.001) return;
+  const lo = end.min.getComponent(axis), floorZ = end.min.z;
+  const amp = Math.min(Math.abs(delta)*0.14,span*0.012,extent*0.055);
+  const source = attr.array.slice(), bend = (axis+1)%2;
+  const travel = [0,1,2].map(k => {
+    const a = end.min.getComponent(k), width = end.max.getComponent(k)-a;
+    const clamp = x => Math.max(-width*.35,Math.min(width*.35,x));
+    return [clamp(lastBox.min.getComponent(k)-a),clamp(lastBox.max.getComponent(k)-end.max.getComponent(k)),a,width];
+  });
+  const weights = new Float32Array(attr.count);
+  const shift = new Float32Array(source.length);
+  const rim = [];
+  for(let i=0;i<source.length;i+=3) {
+    const f = (source[i+axis]-lo)/extent;
+    const w = side>0 ? f : 1-f;
+    weights[i/3] = w;
+    if (w>.94) rim.push(i);
+    for(let k=0;k<3;k++) {
+      const [a,b,start,length] = travel[k];
+      shift[i+k] = a+(b-a)*(source[i+k]-start)/(length||1);
+    }
+  }
+  let debris, pieces = [], frame, start, last = 0, restored = false;
+  function restore() {
+    if (restored) return;
+    attr.array.set(source);
+    attr.needsUpdate = true;
+    restored = true;
+  }
+  function finish() {
+    cancelAnimationFrame(frame);
+    restore();
+    if (debris) {
+      scene.remove(debris);
+      debris.geometry.dispose();
+      debris.material.dispose();
+      debris.dispose();
+    }
+    stopMotion = null;
+    draw();
+  }
+  function scatter() {
+    const count = Math.min(26, 4+Math.round(amp/span*1800));
+    debris = new T.InstancedMesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial(),count);
+    debris.frustumCulled = false;
+    for(let j=0;j<count;j++) {
+      const i = rim[Math.floor(Math.random()*rim.length)];
+      const chip = new T.Object3D();
+      chip.position.fromArray(source,i);
+      const r = span*(.0016+Math.random()*.0028);
+      chip.scale.set(r*1.6,r*.72,r);
+      const velocity = new V(Math.random()-.5,Math.random()-.5,.2+Math.random()*.45)
+        .multiplyScalar(span*.51);
+      if(axis!==2) velocity.setComponent(axis,side*span*(.09+Math.random()*.22));
+      chip.rotation.set(j,2*j,3*j);
+      pieces.push({chip,velocity,r,spin:8+Math.random()*15});
+      debris.setColorAt(j,new T.Color(j%4 ? 0xf03c30 : 0xffdfb2));
+    }
+    scene.add(debris);
+  }
+  function step(now) {
+    start ??= now;
+    const t = (now-start)/1000;
+    if (still.matches) return finish();
+    if (!restored && $("flex").checked && t<.24) {
+      const pull = 1-minJerk(t/.17);
+      const kick = minJerk(t/.13)-minJerk((t-.13)/.11);
+      const bow = minJerk(t/.09)-minJerk((t-.09)/.14);
+      for(let i=0;i<source.length;i+=3) {
+        const w = weights[i/3];
+        for(let k=0;k<3;k++) attr.array[i+k] = source[i+k]+shift[i+k]*pull;
+        attr.array[i+axis] += Math.sign(delta)*amp*kick*w;
+        attr.array[i+bend] += Math.sign(delta)*amp*bow*w*(2.5-2*w);
+        attr.array[i+2] = Math.max(floorZ,attr.array[i+2]);
+      }
+      attr.needsUpdate = true;
+    } else restore();
+    if (!debris && t>=.13 && t<.32 && $("chips").checked && rim.length) scatter();
+    if (debris) {
+      const dt = Math.min(.035,t-last);
+      pieces.forEach(({chip,velocity,r,spin},j)=>{
+        velocity.z -= span*5.8*dt;
+        chip.position.addScaledVector(velocity,dt);
+        if (chip.position.z < floorZ+r) {
+          chip.position.z = floorZ+r;
+          velocity.z = Math.abs(velocity.z)*.26;
+          velocity.multiplyScalar(.77);
+        }
+        chip.rotation.x += spin*dt;
+        chip.rotation.y += spin*.6*dt;
+        chip.scale.set(1.6,.72,1).multiplyScalar(r*(1-minJerk((t-.57)/.28)));
+        chip.updateMatrix();
+        debris.setMatrixAt(j,chip.matrix);
+      });
+      debris.instanceMatrix.needsUpdate = true;
+    }
+    last = t;
+    if (t >= (debris ? .85 : .24)) return finish();
+    draw();
+    frame = requestAnimationFrame(step);
+  }
+  stopMotion = finish;
+  frame = requestAnimationFrame(step);
+}
+for (const id of ["flex","chips","measure","axis","over"])
+  $(id).addEventListener("click",()=>stopMotion?.());
+
 // Keep the full-detail surface fixed in model coordinates across draft frames.
 let dragGhost;
 function clearBaseline() {
@@ -620,6 +750,10 @@ function showBaseline() {
   scene.add(dragGhost);
 }
 function display(buff, reset, added = null, draft = false) {
+  stopMotion?.();
+  const animate = !draft && !reset && added === null && sliderGesture &&
+    previousFull && JSON.stringify(params)!==fullValues;
+  const lastBox = box;
   const b = new DataView(buff),
     n = b.getUint32(80, true);
   if (!n || 84 + n * 50 !== buff.byteLength) throw Error("Invalid STL");
@@ -701,6 +835,8 @@ function display(buff, reset, added = null, draft = false) {
     paintChanges(previousFull,g).catch(error=>console.warn("Change overlay unavailable",error));
   }
   if (!draft || reset) {
+    if (animate) settle(previousFull.boundingBox, lastBox, g);
+    sliderGesture = false;
     previousFull?.dispose();
     previousFull = draft || added !== null ? null : g;
     fullValues = JSON.stringify(params);
@@ -731,6 +867,8 @@ function feedback(state, detail) {
     dismiss = setTimeout(() => (badge.hidden = true), 850);
 }
 function preview(draft = false, detail) {
+  stopMotion?.();
+  if (draft) sliderGesture = true;
   feedback(draft ? "Previewing" : "Rendering", detail || "Model");
   if (!draft || JSON.stringify(params)===fullValues) hideInk();
   markPending();
@@ -830,6 +968,7 @@ async function run() {
       if (id === version) {
         clearPending();
         clearBaseline();
+        sliderGesture = false;
         feedback("Failed");
         msg(e.message);
         if (mesh) mesh.visible = false;

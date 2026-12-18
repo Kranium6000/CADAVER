@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v1.0.5 after tests
+        description: Publish v1.0.6 after tests
         type: boolean
         default: true
   push:
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          npm install --ignore-scripts --no-save three@0.160.1
+          npm install --ignore-scripts --no-save three@0.160.1 playwright-core@1.52.0
           Copy-Item node_modules/three/build/three.min.js ui/
           Copy-Item node_modules/three/LICENSE Three-LICENSE.txt
           Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg -OutFile web.zip
@@ -44,6 +44,10 @@ jobs:
           & .\OpenSCAD-2026.12.14-x86-64\openscad.com --backend Manifold --export-format binstl -o smoke.stl Tray.scad
           if ($LASTEXITCODE -or !(Test-Path smoke.stl)) { throw 'OpenSCAD smoke test failed' }
           node --check ui/app.js
+          if ($LASTEXITCODE) { exit 1 }
+          & .\OpenSCAD-2026.12.14-x86-64/openscad.com --backend Manifold --export-format binstl -D height=50 -o raised.stl Tray.scad
+          if ($LASTEXITCODE) { exit 1 }
+          node tests/viewport.cjs
           if ($LASTEXITCODE) { exit 1 }
           node tests/ghost.cjs
           if ($LASTEXITCODE) { exit 1 }
@@ -90,8 +94,8 @@ jobs:
           path: OpenSCAD-source
           submodules: recursive
           persist-credentials: false
-      - name: Publish v1.0.5 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.5')
+      - name: Publish v1.0.6 once
+        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.6')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,5 +105,5 @@ jobs:
           python -c "import tarfile,sys; f=tarfile.open(sys.argv[1],'w:gz',compresslevel=2); f.add('OpenSCAD-source',filter=lambda i: None if '.git' in i.name.split('/') else i); f.close()" $archive
           if ($LASTEXITCODE -or !(Test-Path $archive)) { throw 'Source archive creation failed' }
           Get-Item $archive
-          Write-Host "Publishing v1.0.5"
-          gh release create v1.0.5 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.5' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.5.md
+          Write-Host "Publishing v1.0.6"
+          gh release create v1.0.6 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.6' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.6.md
