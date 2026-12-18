@@ -586,10 +586,45 @@ function clearPending() {
   clearInterval(pulse);
   current=null;
 }
-// Minimum-jerk travel followed by a much smaller return stroke.
+// Smooth particle fade.
 function minJerk(t) {
   t = Math.max(0, Math.min(1, t));
   return t*t*t*(10 + t*(-15 + 6*t));
+}
+// Measure speed in slider ranges per second. Latch it before waiting for OpenSCAD.
+let stroke, releaseSpeed = 0;
+function sampleStroke(slider, at, begin = false) {
+  const x = (+slider.value - +slider.min) / (+slider.max - +slider.min || 1);
+  const old = stroke;
+  const dt = old ? Math.max(8, at - old.at) : 0;
+  let speed = 0;
+  if (!begin && old?.slider === slider && dt < 240) {
+    const retain = Math.exp(-dt/42);
+    speed = old.speed*retain + (1-retain)*(x-old.x)*1000/dt;
+  }
+  stroke = {slider,x,at,speed};
+}
+function latchStroke(at) {
+  releaseSpeed = stroke ? Math.min(1,Math.abs(stroke.speed)/1.45) *
+    Math.exp(-Math.max(0,at-stroke.at-28)/90) : 0;
+  stroke = null;
+}
+// Two coupled masses along the moving edge. The first takes the impulse,
+// the other follows through the spring. Integrate with bounded substeps.
+function impact(speed) {
+  let a=0, b=0, va=33+60*speed, vb=9+24*speed, time=0;
+  return t=>{
+    while(time<t) {
+      const dt=Math.min(1/480,t-time);
+      const coupling=820*(a-b)+5*(va-vb);
+      va-=dt*(2050*a+19*va+coupling);
+      vb-=dt*(1220*b+17*vb-coupling);
+      a+=va*dt;
+      b+=vb*dt;
+      time+=dt;
+    }
+    return [a,b];
+  };
 }
 let stopMotion, sliderGesture = false;
 function settle(oldBox, lastBox, geometry) {
@@ -611,13 +646,19 @@ function settle(oldBox, lastBox, geometry) {
   const extent = end.getSize(new V()).getComponent(axis);
   if (extent < 0.001) return;
   const lo = end.min.getComponent(axis), floorZ = end.min.z;
-  const amp = Math.min(Math.abs(delta)*0.14,span*0.012,extent*0.055);
+  const speed = releaseSpeed;
+  const spring = impact(speed);
+  const amp = Math.min(Math.abs(delta)*.22,span*.033,extent*.102)*(.52+.48*speed);
+  const cross = axis===0 ? 1 : 0;
+  const base = end.min.getComponent(cross);
+  const width = end.max.getComponent(cross)-base || 1;
   const source = attr.array.slice(), bend = (axis+1)%2;
   const travel = [0,1,2].map(k => {
     const a = end.min.getComponent(k), width = end.max.getComponent(k)-a;
     const clamp = x => Math.max(-width*.35,Math.min(width*.35,x));
     return [clamp(lastBox.min.getComponent(k)-a),clamp(lastBox.max.getComponent(k)-end.max.getComponent(k)),a,width];
   });
+  const blend = new Float32Array(attr.count);
   const weights = new Float32Array(attr.count);
   const shift = new Float32Array(source.length);
   const rim = [];
@@ -625,6 +666,7 @@ function settle(oldBox, lastBox, geometry) {
     const f = (source[i+axis]-lo)/extent;
     const w = side>0 ? f : 1-f;
     weights[i/3] = w;
+    blend[i/3] = (source[i+cross]-base)/width;
     if (w>.94) rim.push(i);
     for(let k=0;k<3;k++) {
       const [a,b,start,length] = travel[k];
@@ -661,7 +703,7 @@ function settle(oldBox, lastBox, geometry) {
       const r = span*(.0016+Math.random()*.0028);
       chip.scale.set(r*1.6,r*.72,r);
       const velocity = new V(Math.random()-.5,Math.random()-.5,.2+Math.random()*.45)
-        .multiplyScalar(span*.51);
+        .multiplyScalar(span*(.38+.35*speed));
       if(axis!==2) velocity.setComponent(axis,side*span*(.09+Math.random()*.22));
       chip.rotation.set(j,2*j,3*j);
       pieces.push({chip,velocity,r,spin:8+Math.random()*15});
@@ -673,12 +715,13 @@ function settle(oldBox, lastBox, geometry) {
     start ??= now;
     const t = (now-start)/1000;
     if (still.matches) return finish();
-    if (!restored && $("flex").checked && t<.24) {
-      const pull = 1-minJerk(t/.17);
-      const kick = minJerk(t/.13)-minJerk((t-.13)/.11);
-      const bow = minJerk(t/.09)-minJerk((t-.09)/.14);
+    if (!restored && $("flex").checked && t<.58) {
+      const [a,b] = spring(t);
+      const pull = (1+34*t)*Math.exp(-34*t);
+      const bow = (b-a)*.52;
       for(let i=0;i<source.length;i+=3) {
         const w = weights[i/3];
+        const kick = a+(b-a)*blend[i/3];
         for(let k=0;k<3;k++) attr.array[i+k] = source[i+k]+shift[i+k]*pull;
         attr.array[i+axis] += Math.sign(delta)*amp*kick*w;
         attr.array[i+bend] += Math.sign(delta)*amp*bow*w*(2.5-2*w);
@@ -686,7 +729,7 @@ function settle(oldBox, lastBox, geometry) {
       }
       attr.needsUpdate = true;
     } else restore();
-    if (!debris && t>=.13 && t<.32 && $("chips").checked && rim.length) scatter();
+    if (!debris && t>=.045 && t<.32 && $("chips").checked && rim.length) scatter();
     if (debris) {
       const dt = Math.min(.035,t-last);
       pieces.forEach(({chip,velocity,r,spin},j)=>{
@@ -706,7 +749,7 @@ function settle(oldBox, lastBox, geometry) {
       debris.instanceMatrix.needsUpdate = true;
     }
     last = t;
-    if (t >= (debris ? .85 : .24)) return finish();
+    if (t >= (debris ? .85 : .58)) return finish();
     draw();
     frame = requestAnimationFrame(step);
   }
@@ -1074,11 +1117,13 @@ function fineDrag(slider, sync, refresh) {
     slider.value = value;
     if (+slider.value === start.last) return;
     start.last = +slider.value;
+    sampleStroke(slider,e.timeStamp);
     sync(+slider.value);
     refresh(true);
   };
   slider.onlostpointercapture = e => {
     if (start?.id !== e.pointerId) return;
+    latchStroke(e.timeStamp);
     slider.step = start.step;
     start = null;
     commitEdit();
@@ -1275,12 +1320,14 @@ function controls(saved = {}, selected) {
     };
     if (slider) {
       let sliding = false;
-      slider.oninput = () => {
+      slider.addEventListener("pointerdown",e=>sampleStroke(slider,e.timeStamp,true));
+      slider.oninput = e => {
+        sampleStroke(slider,e.timeStamp);
         sliding = true;
         sync(+slider.value);
         refresh(true);
       };
-      slider.onchange = () => { sliding = false; commitEdit(); refresh(); };
+      slider.onchange = e => { latchStroke(e?.timeStamp ?? performance.now()); sliding = false; commitEdit(); refresh(); };
       // Browsers may omit change when the thumb returns to its starting value.
       const finish = () => setTimeout(()=>{ if(sliding && slider.isConnected) slider.onchange(); },0);
       slider.onpointerup = slider.onpointercancel = finish;

@@ -36,17 +36,32 @@ const {execFileSync}=require("node:child_process");
     }
     await p.waitForTimeout(1000);
     await snap(22);
-    for(const goal of [60,22]){
+    for(const repeats of [3,1]){
+      const goal=60;
+      if(repeats===1){
+        await p.evaluate(()=>{window.slider.value=30;window.slider.dispatchEvent(new Event("change"));});
+        await p.waitForFunction("!busy");
+        await snap(19);
+      }
+      await p.evaluate(()=>{
+        window.timedEvent=(name,at)=>{
+          const e=new Event(name);
+          Object.defineProperty(e,"timeStamp",{value:at});
+          window.slider.dispatchEvent(e);
+        };
+        window.timedEvent("pointerdown",0);
+      });
       const from=await p.evaluate(()=>params.height);
-      for(let j=1;j<=16;j++){
-        await p.evaluate(h=>{window.slider.value=h;window.slider.dispatchEvent(new Event("input"));},Math.round(from+(goal-from)*j/16));
+      const steps=repeats===3?18:6;
+      for(let j=1;j<=steps;j++){
+        await p.evaluate(([h,ms])=>{window.slider.value=h;window.timedEvent("input",ms);},[Math.round(from+(goal-from)*j/steps),j*repeats*1000/30]);
         await p.waitForFunction("!!dragGhost && !busy");
         await p.waitForTimeout(90);
-        await snap(2);
+        await snap(repeats);
       }
       console.log("Held",goal,await p.evaluate(()=>!!inkTimer));
-      for(let j=0;j<8;j++){await p.waitForTimeout(50);await snap(2);}
-      await p.evaluate(()=>{window.tick=null;window.slider.dispatchEvent(new Event("change"));});
+
+      await p.evaluate(ms=>{window.tick=null;window.timedEvent("change",ms);},steps*repeats*1000/30+5);
       await p.waitForFunction("!!window.tick && !busy");
       for(let j=0;j<=26;j++){
         await p.evaluate(t=>window.tick(t),1000+j*1000/30);
