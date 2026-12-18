@@ -23,6 +23,7 @@ const assert = require("node:assert/strict");
       slider.dispatchEvent(new Event("input"));
     });
     await page.waitForFunction("!!dragGhost && !busy");
+    assert.ok(await page.evaluate("mesh.geometry===previousFull && dragGhost.geometry!==mesh.geometry && mesh.visible"));
     await page.evaluate(()=>{
       window.seenMotion=false;
       const check=()=>{ if(stopMotion) window.seenMotion=true; else requestAnimationFrame(check) };
