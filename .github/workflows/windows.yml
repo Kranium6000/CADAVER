@@ -93,14 +93,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $archive = "OpenSCAD-bd45a510-source.tar.gz"
-          tar --exclude=.git -czf $archive OpenSCAD-source
-          if ($LASTEXITCODE) { exit 1 }
+          Write-Host "Archiving source and submodules"
+          python -c "import tarfile,sys; f=tarfile.open(sys.argv[1],'w:gz',compresslevel=2); f.add('OpenSCAD-source',filter=lambda i: None if '.git' in i.name.split('/') else i); f.close()" $archive
+          if ($LASTEXITCODE -or !(Test-Path $archive)) { throw 'Source archive creation failed' }
+          Get-Item $archive
           foreach ($tag in @('v0.2.0','v1.0.0')) {
-            $files = gh release view $tag --json assets --jq '.assets[].name'
-            if ($LASTEXITCODE) { exit 1 }
+            Write-Host "Checking $tag"
+            $files = gh release view $tag --repo "$env:GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+            if ($LASTEXITCODE) { throw "Cannot inspect $tag" }
             if ($files -notcontains $archive) {
-              gh release upload $tag $archive
-              if ($LASTEXITCODE) { exit 1 }
+              Write-Host "Attaching OpenSCAD source to $tag"
+              gh release upload $tag $archive --repo "$env:GITHUB_REPOSITORY"
+              if ($LASTEXITCODE) { throw "Cannot upload source to $tag" }
             }
           }
+          Write-Host "Publishing v1.0.1"
           gh release create v1.0.1 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.1' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.1.md
