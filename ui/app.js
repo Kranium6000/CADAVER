@@ -686,6 +686,14 @@ async function run() {
       if (epoch === generation) {
         if (id === version) clearPending();
         display(buf, reset);
+        if(cameraAfterUpdate) {
+          const c=cameraAfterUpdate;
+          cameraAfterUpdate=null;
+          yaw=c.yaw; pitch=c.pitch; zoom=c.zoom; ortho=c.ortho; size=c.size;
+          target.fromArray(c.target);
+          $("projection").textContent=ortho?"Orthographic":"Perspective";
+          draw();
+        }
         reset = false;
         if (id === version)
           requestAnimationFrame(() => {
@@ -882,7 +890,7 @@ function printStats(pos,dims) {
     "Current preview · assumes a closed mesh"].join("\n");
 }
 
-function controls(saved = {}) {
+function controls(saved = {}, selected) {
   setters.clear();
   past.length = future.length = 0;
   committed = null;
@@ -899,7 +907,7 @@ function controls(saved = {}) {
         cb = add(l, "input");
       cb.type = "checkbox";
       cb.value = s.trim();
-      cb.checked = true;
+      cb.checked = !selected || selected.includes(cb.value);
       cb.onchange = () => {
         reset = true;
         preview();
@@ -1059,10 +1067,14 @@ async function load(route) {
   $("legend").hidden = true;
   $("export").title = "";
   resetCache();
-  $("code").value = project.code;
-  $("source").hidden = true;
-  variants();
-  controls();
+  const state = project.resume;
+  if (state) project.code=state.code;
+  $("code").value = state?.editor ?? project.code;
+  $("source").hidden = !state || state.editor===project.code;
+  variants(state?.variant || "");
+  baseline = state?.baseline;
+  cameraAfterUpdate = state?.camera;
+  controls(state?.params, state?.parts);
 }
 async function fileAction(action) {
   const buttons = ["open", "export", "slicer"].map($);
@@ -1132,4 +1144,47 @@ $("slicer").onclick = (e) =>
     await api("slicer", { change: e.shiftKey });
     msg("Sent to slicer");
   });
+const bridge = window.chrome?.webview, panel = $("updatePanel");
+let updating=false, cameraAfterUpdate;
+if(bridge) {
+  $("updates").hidden=false;
+  $("updates").onclick=()=>panel.showModal();
+  $("check").onclick=()=>bridge.postMessage("check");
+  for (const id of ["automatic","download","experimental"])
+    $(id).onchange=()=>bridge.postMessage("prefs:"+JSON.stringify({
+      automatic:$("automatic").checked,download:$("download").checked,experimental:$("experimental").checked
+    }));
+  bridge.addEventListener("message",e=>{
+    const data=e.data;
+    $("updates").textContent=data.tag?"Update "+data.tag:"Updates";
+    $("updates").classList.toggle("available",!!data.tag);
+    $("updateVersion").textContent="CADAVER "+data.version;
+    $("updateStatus").textContent=data.status;
+    $("notes").textContent=data.notes||"";
+    for (const id of ["automatic","download","experimental"]) $(id).checked=data.prefs[id];
+    for (const id of ["automatic","download","experimental","check","install"]) $(id).disabled=data.running;
+    $("install").hidden=!data.tag;
+    $("install").textContent="Update & Restart "+data.tag;
+    if (!data.running) updating=false;
+  });
+  panel.oncancel=e=>{if(updating)e.preventDefault()};
+  $("dismissUpdate").onclick=()=>{if(!updating)panel.close()};
+  $("install").onclick=async()=>{
+    if(updating || busy || !project || $("open").disabled) {
+      $("updateStatus").textContent="Finish the current operation first."; return;
+    }
+    updating=true;
+    $("install").disabled=true;
+    try {
+      window.cadaverCheckpoint=await api("checkpoint",{
+        code:project.code,editor:$("code").value,params:snapshot(),baseline,
+        variant:$("variant").value,parts:parts.filter(p=>p.checked).map(p=>p.value),
+        camera:{yaw,pitch,zoom,ortho,size,target:target.toArray()}
+      });
+      bridge.postMessage("install");
+    } catch(e) {updating=false;$("install").disabled=false;$("updateStatus").textContent=e.message}
+  };
+  bridge.postMessage("startup");
+}
+
 load("init");
