@@ -39,7 +39,7 @@ const {execFileSync}=require("node:child_process");
     for(const repeats of [3,1]){
       const goal=60;
       if(repeats===1){
-        await p.evaluate(()=>{window.slider.value=30;window.slider.dispatchEvent(new Event("change"));});
+        await p.evaluate(()=>{setters.get("height")(30); preview();});
         await p.waitForFunction("!busy");
         await snap(19);
       }
