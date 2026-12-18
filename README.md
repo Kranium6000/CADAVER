@@ -1,8 +1,8 @@
-# CADAVER 0.1.6
+# CADAVER 0.2.0
 
-A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2021.01 locally. Three.js draws its binary STL output in an Edge app window. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the last window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
+A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
-Open a trusted UTF-8 .scad file in a writable folder. Temporary source files live beside it to preserve relative includes. Preview uses real geometry. The sample tray uses reduced tessellation while dragging. Complex scenes may take time. OpenSCAD features introduced after 2021.01 are unsupported. Avoid untrusted scripts.
+Open a trusted UTF-8 .scad file in a writable folder. Temporary source files live beside it to preserve relative includes. Preview uses real geometry. The sample tray uses reduced tessellation while dragging. Complex scenes may take time. Avoid untrusted scripts.
 
 Adjust values, save parameter variants beside the file as .cadaver.json, or edit the in-memory source under Code. Applying code resets controls. Source edits are temporary. Export STL prompts for a destination per checked part. Select the Anycubic Slicer Next executable the first time, Shift-click to change it. The button opens the last export. Edge consistency and 250 mm axis limits are basic checks, not a printability guarantee.
 
@@ -14,8 +14,10 @@ Put one literal assignment per line at column 1 before modules. Supported values
 
 ## Build
 
-Run Windows installer under Actions, or follow its PowerShell steps with Rust and NSIS installed. The app binds only to loopback with a per-session token. No model upload. The installer bundles unmodified OpenSCAD, its source archive and COPYING, and Three.js under MIT. This development build is unsigned.
+Run Windows installer under Actions, or follow its PowerShell steps with Rust and NSIS installed. The app binds only to loopback with a per-session token. No model upload. The installer bundles unmodified OpenSCAD, COPYING, the WebView2 SDK runtime bindings, and Three.js under MIT. This development build is unsigned.
 
 Render feedback estimates geometry time from previous runs for the current model and part, using the other quality setting until the requested one has a timing sample. With no sample it shows elapsed time. The scan reserves the top of the model for transfer and display. Transfer percentages measure received bytes when the response size is available. The partially cleared surface is still the previous mesh until the update completes.
 
 Windows dialogs use the short identifier in the window title to locate the owning browser window. Keep CADAVER active while opening a file. The identifier is separate from the session token.
+
+Preview cache holds up to 24 meshes or 64 MiB per open document. Open or Apply clears it. Models using includes, external geometry or rands bypass it. Export always runs OpenSCAD again. Status time covers the individual preview job through mesh setup, excluding queue delay.

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.6 after tests
+        description: Publish v0.2.0 after tests
         type: boolean
         default: true
   push:
@@ -22,12 +22,19 @@ jobs:
           npm install --ignore-scripts --no-save three@0.160.1
           Copy-Item node_modules/three/build/three.min.js ui/
           Copy-Item node_modules/three/LICENSE Three-LICENSE.txt
-          Invoke-WebRequest https://files.openscad.org/OpenSCAD-2021.01-x86-64.zip -OutFile scad.zip
-          if ((Get-FileHash scad.zip).Hash -ne 'fb0caabf5bbc89f8f2f80c10b79ae64d697aaff6efd58b2756f5d6270edb7ba7') { throw 'Checksum mismatch' }
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg -OutFile web.zip
+          if ((Get-FileHash web.zip).Hash -ne 'ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74') { throw 'WebView2 checksum mismatch' }
+          Expand-Archive web.zip web
+          Copy-Item web/lib/net462/Microsoft.Web.WebView2.Core.dll .
+          Copy-Item web/lib/net462/Microsoft.Web.WebView2.WinForms.dll .
+          Copy-Item web/build/native/x64/WebView2Loader.dll .
+          Copy-Item web/LICENSE.txt WebView2-LICENSE.txt
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /platform:x64 /out:Window.exe /win32icon:CADAVER.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.Web.WebView2.Core.dll /r:Microsoft.Web.WebView2.WinForms.dll src/Window.cs
+          if ($LASTEXITCODE) { exit 1 }
+          Invoke-WebRequest https://files.openscad.org/snapshots/OpenSCAD-2026.12.14-x86-64.zip -OutFile scad.zip
+          if ((Get-FileHash scad.zip).Hash -ne 'bb9f8a226025fe07044bef589f46daedc9416f756f602d642bb1ed3f5cfa200f') { throw 'Checksum mismatch' }
           Expand-Archive scad.zip .
-          Invoke-WebRequest https://files.openscad.org/openscad-2021.01.src.tar.gz -OutFile openscad-2021.01.src.tar.gz
-          if ((Get-FileHash openscad-2021.01.src.tar.gz).Hash -ne 'd938c297e7e5f65dbab1461cac472fc60dfeaa4999ea2c19b31a4184f2d70359') { throw 'Source checksum mismatch' }
-          & .\openscad-2021.01\openscad.com --export-format binstl -o smoke.stl Tray.scad
+          & .\OpenSCAD-2026.12.14-x86-64\openscad.com --backend Manifold --export-format binstl -o smoke.stl Tray.scad
           if ($LASTEXITCODE -or !(Test-Path smoke.stl)) { throw 'OpenSCAD smoke test failed' }
           cargo test --locked
           if ($LASTEXITCODE) { exit 1 }
@@ -52,10 +59,10 @@ jobs:
           if ($p.ExitCode -ne 0) { throw 'Installed app self-test failed' }
           $hash = (Get-FileHash CADAVER-Setup.exe).Hash.ToLower()
           "$hash  CADAVER-Setup.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
-      - name: Publish v0.1.6 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v0.1.6')
+      - name: Publish v0.2.0 once
+        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v0.2.0')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.1.6 CADAVER-Setup.exe SHA256SUMS.txt --title 'CADAVER v0.1.6' --target "$env:GITHUB_SHA" --notes-file releases/v0.1.6.md
+          gh release create v0.2.0 CADAVER-Setup.exe SHA256SUMS.txt --title 'CADAVER v0.2.0' --target "$env:GITHUB_SHA" --notes-file releases/v0.2.0.md

@@ -90,12 +90,12 @@ impl Project {
                 let target = std::env::temp_dir().join(format!("{id}.stl"));
                 fs::write(&src, v["code"].as_str().ok_or("Missing source")?)?;
                 let mut c = command(if cfg!(windows) {
-                    home().join("openscad-2021.01/openscad.com")
+                    home().join("OpenSCAD-2026.12.14-x86-64/openscad.com")
                 } else {
                     "openscad".into()
                 });
                 c.current_dir(dir)
-                    .args(["--export-format", "binstl", "-o"])
+                    .args(["--backend", "Manifold", "--export-format", "binstl", "-o"])
                     .arg(&target);
                 for (k, val) in v["params"].as_object().ok_or("Missing parameters")? {
                     if !k.chars().all(|x| x.is_ascii_alphanumeric() || x == '_') {
@@ -229,27 +229,42 @@ fn main() -> Result<()> {
     let host = server.server_addr().to_string();
     let token = nonce();
     let url = format!("http://{host}/#{token}");
-    if cfg!(windows) {
-        let edge = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
-            .iter()
-            .filter_map(std::env::var_os)
-            .map(|p| PathBuf::from(p).join("Microsoft/Edge/Application/msedge.exe"))
-            .find(|p| p.exists());
-        if let Some(e) = edge {
-            Command::new(e).arg(format!("--app={url}")).spawn()?;
-        } else {
-            command("rundll32.exe")
-                .args(["url.dll,FileProtocolHandler", &url])
-                .spawn()?;
-        }
+    let mut native = if cfg!(windows) {
+        command(home().join("Window.exe")).arg(&url).spawn().ok()
     } else {
-        println!("{url}")
-    }
+        println!("{url}");
+        None
+    };
+    let mut fallback = cfg!(windows) && native.is_none();
     let mut last = Instant::now();
     let mut windows = std::collections::HashSet::<String>::new();
     let mut closing: Option<Instant> = None;
     let (closed, events) = std::sync::mpsc::channel::<String>();
     while !windows.is_empty() || last.elapsed().as_secs() < 180 {
+        if let Some(window) = native.as_mut() {
+            if let Some(status) = window.try_wait()? {
+                if status.success() || !windows.is_empty() {
+                    break;
+                }
+                native = None;
+                fallback = true;
+            }
+        }
+        if fallback {
+            fallback = false;
+            let edge = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
+                .iter()
+                .filter_map(std::env::var_os)
+                .map(|p| PathBuf::from(p).join("Microsoft/Edge/Application/msedge.exe"))
+                .find(|p| p.exists());
+            if let Some(e) = edge {
+                Command::new(e).arg(format!("--app={url}")).spawn()?;
+            } else {
+                command("rundll32.exe")
+                    .args(["url.dll,FileProtocolHandler", &url])
+                    .spawn()?;
+            }
+        }
         for id in events.try_iter() {
             if windows.remove(&id) && windows.is_empty() {
                 closing = Some(Instant::now());
