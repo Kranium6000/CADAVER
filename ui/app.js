@@ -215,21 +215,7 @@ function draw() {
   cc.lookAt(0, 0, 0);
   floor.visible = $("grid").checked && pitch > 0;
   grid.visible = floor.visible;
-  if (box && signal.value >= 0) {
-    camera.updateMatrixWorld();
-    const screen = box
-      .clone()
-      .applyMatrix4(
-        new T.Matrix4().multiplyMatrices(
-          camera.projectionMatrix,
-          camera.matrixWorldInverse,
-        ),
-      );
-    bounds.value.set(
-      Math.max(0, screen.min.y * 0.5 + 0.5) * canvas.height,
-      Math.min(1, screen.max.y * 0.5 + 0.5) * canvas.height,
-    );
-  }
+  hideInk();
   renderer.render(scene, camera);
   cr.render(cs, cc);
 }
@@ -383,11 +369,6 @@ function style() {
   draw();
 }
 $("tools").oninput = style;
-// Screen-space only. The mesh, shadow pass and STL stay untouched.
-const signal = { value: -1 };
-const still = matchMedia("(prefers-reduced-motion: reduce)");
-const fraction = { value: 0 },
-  bounds = { value: new T.Vector2() };
 const timings = new Map();
 let pulse, current;
 function updateProgress() {
@@ -397,7 +378,7 @@ function updateProgress() {
   const index = count > 1 ? " " + (part + 1) + "/" + count : "";
   let f = 0;
   if (bytes !== null) {
-    f = 0.85 + 0.14 * bytes;
+
     phase.textContent =
       bytes === 1
         ? "Preparing mesh"
@@ -411,7 +392,7 @@ function updateProgress() {
     } else
       phase.textContent = label + " · " + (elapsed / 1000).toFixed(1) + " s";
   }
-  fraction.value = (part + f) / count;
+
 }
 let cache = new Map(), cacheBytes = 0, hits = 0;
 function resetCache() {
@@ -469,55 +450,109 @@ async function renderPart(id, draft, params, code, part, count) {
   }
   return result;
 }
-function signalShader(program) {
-  program.uniforms.cadSignal = signal;
-  program.uniforms.cadFraction = fraction;
-  program.uniforms.cadBounds = bounds;
-  program.fragmentShader =
-    "uniform float cadSignal, cadFraction; uniform vec2 cadBounds;\n" +
-    program.fragmentShader.replace(
-      "#include <colorspace_fragment>",
-      `
- #include <colorspace_fragment>
- if(cadSignal>=0.0){
-   vec2 px=gl_FragCoord.xy;
-   float strip=floor(px.y/8.0);
-   float tick=floor(cadSignal*2.0);
-   float noise=fract(sin(dot(vec2(strip,tick),vec2(13.137,73.41)))*4123.4);
-   float block=fract(sin(dot(vec2(floor(px.x/29.0),strip+tick),vec2(21.7,62.2)))*3891.7);
-   float luma=dot(gl_FragColor.rgb,vec3(.30,.59,.11));
-   vec3 tint=mix(vec3(.18,.025,.02),vec3(1.,.53,.39),luma);
-   tint*=.68+.32*step(1.,mod(px.y,4.));
-   if(noise>.79 && block>.24) tint=mix(tint,vec3(1.,.12,.055),.68);
-   if(noise<.12 && block>.35) tint*=.42;
-   float edge=mix(cadBounds.x,cadBounds.y,cadFraction);
-   float sweep=abs(px.y-edge)/260.;
-   vec3 base=gl_FragColor.rgb;
-   vec3 resolved=mix(base,vec3(.95,.28,.16),.14);
-   gl_FragColor.rgb=mix(resolved,tint,smoothstep(edge-1.,edge+1.,px.y));
-   gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.88,.69),.9*(1.-smoothstep(.0,.011,sweep)));
- }
- `,
-    );
+// Sample the front surface once per character cell in the same camera.
+// No OpenSCAD calls, no continuous render loop, no edits to the STL.
+const ink = $("changeInk"), pen = ink.getContext("2d");
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let previousFull, inkFade, inkFrame = 0;
+function hideInk() {
+  inkFrame++;
+  inkFade?.cancel();
+  inkFade = null;
+  ink.style.opacity = "0";
+}
+const probe = new T.Scene();
+const depthInk = new T.ShaderMaterial({
+  side: T.DoubleSide,
+  vertexShader: `
+    varying float distanceMM;
+    void main() {
+      vec4 p = modelViewMatrix * vec4(position,1.);
+      distanceMM = -p.z;
+      gl_Position = projectionMatrix * p;
+    }`,
+  fragmentShader: `
+    varying float distanceMM;
+    void main() {
+      float d = min(16777215.,floor(distanceMM*100.+.5));
+      gl_FragColor = vec4(mod(d,256.),mod(floor(d/256.),256.),floor(d/65536.),255.) / 255.;
+    }`
+});
+const samples = new T.WebGLRenderTarget(1,1);
+const nextSamples = samples.clone();
+async function paintChanges(before, after) {
+  const frame = inkFrame;
+  const gl = renderer.getContext();
+  if (!gl.fenceSync) return;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h || still.matches || !$("ascii").checked ||
+      $("axis").selectedIndex || $("wire").checked || $("ghost").checked) return;
+  const cols = Math.ceil(w/8), rows = Math.ceil(h/11);
+  const oldTarget = renderer.getRenderTarget();
+  function capture(geometry, buffer) {
+    buffer.setSize(cols,rows);
+    const object = new T.Mesh(geometry,depthInk);
+    probe.add(object);
+    try {
+      renderer.setRenderTarget(buffer);
+      renderer.render(probe,camera);
+    } finally {
+      probe.remove(object);
+      renderer.setRenderTarget(oldTarget);
+    }
+  }
+  capture(before,samples);
+  capture(after,nextSamples);
+  // Let the GPU finish both passes without blocking the next interaction.
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+  if (!fence) return;
+  gl.flush();
+  try {
+    for (;;) {
+      await new Promise(requestAnimationFrame);
+      if (frame !== inkFrame || gl.isContextLost()) return;
+      const status = gl.clientWaitSync(fence,0,0);
+      if (status === gl.WAIT_FAILED) return;
+      if (status !== gl.TIMEOUT_EXPIRED) break;
+    }
+  } finally { gl.deleteSync(fence); }
+  const [a,b] = [samples,nextSamples].map(buffer=>{
+    const data = new Uint8Array(cols*rows*4);
+    renderer.readRenderTargetPixels(buffer,0,0,cols,rows,data);
+    return data;
+  });
+  const depth = (buf,i) => buf[i]+256*buf[i+1]+65536*buf[i+2];
+  const ratio = renderer.getPixelRatio();
+  ink.width = canvas.width;
+  ink.height = canvas.height;
+  pen.scale(ratio,ratio);
+  pen.font = "bold 10px Consolas, monospace";
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  const chars = "01:+/x#";
+  let painted = false;
+  for(let n=0; n<cols*rows; n++) {
+    const i=n*4;
+    if(a[i+3]===b[i+3] && Math.abs(depth(a,i)-depth(b,i))<=1) continue;
+    const seed = Math.imul(n ^ (n>>>5),0x9e3779b1)>>>0;
+    if(seed%100>=28) continue;
+    pen.fillStyle = b[i+3] ? "#e12d21" : "#ff5241";
+    pen.fillText(chars[(seed>>>8)%chars.length],
+      (n%cols+.5)*w/cols, h-(Math.floor(n/cols)+.5)*h/rows);
+    painted = true;
+  }
+  if(painted) inkFade = ink.animate([{opacity:.52},{opacity:0}],{duration:480,easing:"ease-out"});
 }
 function markPending() {
-  fraction.value = 0;
-  if (signal.value >= 0) return;
-  signal.value = 0;
-  if (mesh) draw();
-  pulse = setInterval(() => {
-    if (!still.matches) signal.value += 0.08;
-    updateProgress();
-    if (mesh) draw();
-  }, 80);
+  hideInk();
+  clearInterval(pulse);
+  pulse=setInterval(updateProgress,100);
 }
 function clearPending() {
   clearInterval(pulse);
-  current = null;
-  signal.value = -1;
-  fraction.value = 0;
+  current=null;
 }
-function display(buff, reset, added = null) {
+function display(buff, reset, added = null, draft = false) {
   const b = new DataView(buff),
     n = b.getUint32(80, true);
   if (!n || 84 + n * 50 !== buff.byteLength) throw Error("Invalid STL");
@@ -557,14 +592,14 @@ function display(buff, reset, added = null) {
   clearMeasure();
   if (mesh) {
     scene.remove(mesh);
-    mesh.geometry.dispose();
+    if(mesh.geometry !== previousFull) mesh.geometry.dispose();
     mesh.material.dispose();
   }
   mesh = new T.Mesh(
     g,
     new T.MeshStandardMaterial({ side: T.DoubleSide, roughness: 0.72 }),
   );
-  mesh.material.onBeforeCompile = signalShader;
+
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.userData.diff = added !== null;
   scene.add(mesh);
@@ -592,6 +627,13 @@ function display(buff, reset, added = null) {
     zoom = 1;
   }
   style();
+  if (!draft || reset) {
+    if (previousFull && !reset && added === null) {
+      paintChanges(previousFull,g).catch(error=>console.warn("Change overlay unavailable",error));
+    }
+    previousFull?.dispose();
+    previousFull = draft || added !== null ? null : g;
+  }
 }
 let project,
   params = {},
@@ -685,7 +727,7 @@ async function run() {
       // Show intermediate frames from this drag, never from an older model.
       if (epoch === generation) {
         if (id === version) clearPending();
-        display(buf, reset);
+        display(buf, reset, null, draft);
         if(cameraAfterUpdate) {
           const c=cameraAfterUpdate;
           cameraAfterUpdate=null;
@@ -711,6 +753,8 @@ async function run() {
         feedback("Failed");
         msg(e.message);
         if (mesh) mesh.visible = false;
+        if(previousFull && previousFull !== mesh?.geometry) previousFull.dispose();
+        previousFull = null;
         $("analysis").textContent = "Preview unavailable";
         $("dims").textContent = "";
         draw();

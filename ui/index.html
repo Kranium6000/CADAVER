@@ -347,7 +347,7 @@
   </dialog>
   <main>
     <div id="view">
-      <canvas id="scene"></canvas
+      <canvas id="scene"></canvas><canvas id="changeInk" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0"></canvas
       ><canvas id="cube" title="Click a face to align"></canvas>
       <nav>
         <button id="fit">Fit</button><button id="iso">3D</button
@@ -357,6 +357,7 @@
         <div class="row">
           <input id="grid" type="checkbox" checked /> Grid · 10 / 50 mm
         </div>
+        <label class="row"><input id="ascii" type="checkbox" checked /> ASCII change marks</label>
         <div class="row"><input id="wire" type="checkbox" /> Wireframe</div>
         <div class="row"><input id="ghost" type="checkbox" /> Transparent</div>
         <div class="row">
