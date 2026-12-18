@@ -372,7 +372,7 @@ function style() {
   key.intensity = +$("light").value;
   draw();
 }
-$("tools").oninput = style;
+$("tools").oninput = () => { stopMotion?.(); style(); };
 const timings = new Map();
 let pulse, current;
 function updateProgress() {
@@ -552,11 +552,11 @@ async function paintChanges(before, after) {
   pen.textBaseline = "middle";
   const chars = "01:+/x#";
   const cells = [];
-  const changed = i => b[i+3] && (!a[i+3] || depth(b,i)<depth(a,i)-10);
+  const changed = i => (!!a[i+3] !== !!b[i+3]) ||
+    (a[i+3] && b[i+3] && Math.abs(depth(b,i)-depth(a,i))>10);
   for(let n=0; n<cols*rows; n++) {
     const i=n*4;
-    // Only the newly visible surface in front of the reference. Never draw
-    // through the model or onto the empty space left by a removed surface.
+    // Include receding surfaces and cuts as well as additions.
     if(!changed(i)) continue;
     // Reject isolated samples from coarser draft tessellation.
     const neighbors = [n%cols && changed(i-4), n%cols<cols-1 && changed(i+4),
@@ -768,20 +768,22 @@ function clearBaseline() {
     line.geometry.dispose();
     line.material.dispose();
   });
-  dragGhost.material.dispose(); // geometry belongs to previousFull
+  dragGhost.geometry.dispose();
+  dragGhost.material.dispose();
   dragGhost = null;
 }
-function showBaseline() {
-  if (dragGhost) return;
+function showBaseline(goal) {
+  if (dragGhost?.geometry === goal) return;
+  clearBaseline();
   const tint = 0xff9182;
-  dragGhost = new T.Mesh(previousFull, new T.MeshBasicMaterial({
-    color: tint, transparent: true, opacity: 0.18, depthWrite: false,
+  dragGhost = new T.Mesh(goal, new T.MeshBasicMaterial({
+    color: tint, transparent: true, opacity: 0.16, depthTest: false, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   }));
   dragGhost.renderOrder = 4;
   // Suppress triangulation lines. Bound the temporary edge map on dense models.
-  if (previousFull.attributes.position.count <= 300000) {
-    const outline = new T.LineSegments(new T.EdgesGeometry(previousFull, 24),
+  if (goal.attributes.position.count <= 75000) {
+    const outline = new T.LineSegments(new T.EdgesGeometry(goal, 24),
       new T.LineBasicMaterial({color: tint, transparent: true, opacity: 0.47,
         depthTest: false, depthWrite: false}));
     outline.renderOrder = 5;
@@ -792,11 +794,71 @@ function showBaseline() {
   }
   scene.add(dragGhost);
 }
+// Move the intact old solid in world space. Never pair STL vertices across
+// renders: even a tessellation change can reorder the entire triangle soup.
+function launch(origin, targetMesh) {
+  const from = origin.geometry.boundingBox, to = targetMesh.geometry.boundingBox;
+  const size0 = from.getSize(new V()), size1 = to.getSize(new V());
+  const distance = Math.max(from.min.distanceTo(to.min),from.max.distanceTo(to.max));
+  const travel = distance > size1.length()*.001 && Math.min(...size0.toArray())>0;
+  const duration = travel ? 175-62*releaseSpeed : 165;
+  const ratio = travel ? size1.divide(size0) : new V(1,1,1);
+  const oldMat = origin.material, newMat = targetMesh.material;
+  const opacity = newMat.opacity, transparent = newMat.transparent;
+  let frame, start;
+  newMat.transparent = true;
+  oldMat.depthWrite = !transparent;
+  origin.renderOrder = 2;
+  targetMesh.visible = false;
+  function finish() {
+    cancelAnimationFrame(frame);
+    scene.remove(origin);
+    oldMat.dispose();
+    origin.geometry.dispose();
+    clearBaseline();
+    targetMesh.visible = true;
+    newMat.opacity = opacity;
+    newMat.transparent = transparent;
+    newMat.needsUpdate = true;
+    stopMotion = null;
+    draw();
+  }
+  function step(now) {
+    start ??= now;
+    if (still.matches) return finish();
+    const t = Math.min(1,(now-start)/duration);
+    const u = t*t;
+    const fade = minJerk(travel ? (t-.70)/.30 : t);
+    if (travel) {
+      origin.scale.setScalar(1).lerp(ratio,u);
+      origin.position.copy(from.min).lerp(to.min,u)
+        .sub(from.min.clone().multiply(origin.scale));
+    }
+    oldMat.transparent = transparent || fade>0;
+    oldMat.opacity = opacity*(1-fade);
+    targetMesh.visible = fade>0;
+    newMat.opacity = opacity*fade;
+    if (dragGhost) {
+      dragGhost.material.opacity = .16*(1-fade);
+      for (const edge of dragGhost.children) edge.material.opacity=.52*(1-fade);
+    }
+    if (t===1) {
+      finish();
+      if (travel) settle(from,to,targetMesh.geometry);
+      return;
+    }
+    draw();
+    frame = requestAnimationFrame(step);
+  }
+  stopMotion = finish;
+  frame = requestAnimationFrame(step);
+}
 function display(buff, reset, added = null, draft = false) {
   stopMotion?.();
   const animate = !draft && !reset && added === null && sliderGesture &&
     previousFull && JSON.stringify(params)!==fullValues;
-  const lastBox = box;
+  const origin = animate && !still.matches && !measuring && !$("axis").selectedIndex &&
+    !$("over").checked && $("flex").checked && mesh?.geometry===previousFull ? mesh : null;
   const b = new DataView(buff),
     n = b.getUint32(80, true);
   if (!n || 84 + n * 50 !== buff.byteLength) throw Error("Invalid STL");
@@ -808,6 +870,19 @@ function display(buff, reset, added = null, draft = false) {
   g.setAttribute("position", new T.BufferAttribute(pos, 3));
   g.computeVertexNormals();
   g.computeBoundingBox();
+  if (draft && !reset && previousFull && mesh?.geometry===previousFull) {
+    if (JSON.stringify(params)===fullValues) {
+      clearBaseline();
+      g.dispose();
+    } else {
+      showBaseline(g);
+    }
+    $("dims").textContent = g.boundingBox.getSize(new V()).toArray()
+      .map(x=>+x.toFixed(2)).join(" × ")+" mm";
+    style();
+    if (dragGhost) paintChanges(previousFull,g).catch(error=>console.warn("Change overlay unavailable",error));
+    return;
+  }
   box = g.boundingBox;
   const dims = box.getSize(new V()),
     center = box.getCenter(new V());
@@ -834,7 +909,7 @@ function display(buff, reset, added = null, draft = false) {
     : "Exit Diff to inspect the model";
   g.setAttribute("color", new T.BufferAttribute(colors, 3));
   clearMeasure();
-  if (mesh) {
+  if (mesh && !origin) {
     scene.remove(mesh);
     if(mesh.geometry !== previousFull) mesh.geometry.dispose();
     mesh.material.dispose();
@@ -870,17 +945,14 @@ function display(buff, reset, added = null, draft = false) {
     target.copy(center);
     zoom = 1;
   }
-  const changed = draft && !reset && previousFull && JSON.stringify(params)!==fullValues;
-  if (changed) showBaseline();
+  if (origin) mesh.visible = false;
   else clearBaseline();
   style();
-  if (changed) {
-    paintChanges(previousFull,g).catch(error=>console.warn("Change overlay unavailable",error));
-  }
+  if (origin) launch(origin,mesh);
   if (!draft || reset) {
-    if (animate) settle(previousFull.boundingBox, lastBox, g);
+    if (!origin && animate && !$("flex").checked) settle(previousFull.boundingBox,box,g);
     sliderGesture = false;
-    previousFull?.dispose();
+    if (!origin) previousFull?.dispose();
     previousFull = draft || added !== null ? null : g;
     fullValues = JSON.stringify(params);
   }

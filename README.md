@@ -1,4 +1,4 @@
-# CADAVER 1.0.7
+# CADAVER 1.0.8
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
@@ -44,7 +44,7 @@ For optional adaptive detail, follow Tray.scad. Under Hidden, add `draft_segment
 
 ## Live comparison
 
-- Drag a slider to see the last finished model as a translucent red reference alongside the updated preview. It clears when the final model arrives. Dense models skip the edge overlay.
+- Drag a slider to move a translucent red target while the finished model stays solid. On release the original accelerates to the new bounds once the final result is ready. Changes inside unchanged bounds use a short dissolve. Dense models skip the edge overlay.
 - New edits interrupt obsolete full renders. Drafts can complete while dragging so the viewport continues to update. Releasing the slider prioritizes final quality.
 - The reference is display-only. STL exports run independently of preview cancellation.
 - Slider changes that resize the model now settle with a short minimum-jerk flex and a scatter of small particles. The particles bounce on the build plane.
