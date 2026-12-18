@@ -400,7 +400,15 @@ function resetCache() {
   cacheBytes = 0;
   timings.clear();
 }
+function previewParams(params, code, draft) {
+  if (!draft || !/^\s*draft_segments\s*=\s*\d+\s*;\s*\/\/ cadaver-adaptive\s*$/m.test(code))
+    return params;
+  const ms = timings.get(JSON.stringify([params.part, true]));
+  const draft_segments = ms > 450 ? 8 : ms > 220 ? 12 : ms < 100 ? 24 : 16;
+  return { ...params, draft_segments };
+}
 async function renderPart(id, draft, params, code, part, count) {
+  params = previewParams(params, code, draft);
   // Cache only deterministic, self-contained previews in the current document.
   const owner = cache;
   const reusable = code === project.code &&

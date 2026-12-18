@@ -1,4 +1,4 @@
-# CADAVER 1.0.3
+# CADAVER 1.0.4
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
@@ -37,3 +37,7 @@ Windows WebView2 builds check the public Kranium6000/CADAVER GitHub releases at 
 Update & Restart uses the default per-user installation. Close other copies first. A local session file stores the current model path, code, parameter values, selected parts, camera and pinned reference for restart. Save important work as a variant and keep your source file available. Undo history is session-only. An interrupted update can leave a resume file in the application folder. Settings are in %LOCALAPPDATA%/CADAVER.
 
 The Windows OpenSCAD snapshot is built from openscad/openscad at bd45a510d17b4e9ea9598e0217e0420011f81b2a. See OpenSCAD-COPYING.txt and the matching source archive on Releases.
+
+## Adaptive previews
+
+For optional adaptive detail, follow Tray.scad. Under Hidden, add `draft_segments = 16; // cadaver-adaptive` alongside the draft flag and use `$fn = draft ? draft_segments : 80;`. During dragging, CADAVER chooses 8, 12, 16 or 24 segments based on recent draft times for that part. Only use this for curves that can safely be simplified. Release and export use the model's normal settings.

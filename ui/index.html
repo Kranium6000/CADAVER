@@ -17,7 +17,7 @@
         14px "Segoe UI",
         sans-serif;
       display: grid;
-      grid-template-rows: 68px 1fr 36px;
+      grid-template-rows: 80px 1fr 36px;
       height: 100vh;
       overflow: hidden;
       color-scheme: dark;
@@ -44,16 +44,16 @@
       color: #cec8c2;
       font-size: 12px;
     }
-    strong {
-      font:
-        900 29px Impact,
-        "Arial Narrow",
-        sans-serif;
-      letter-spacing: -1px;
-      margin-right: 15px;
+    header {padding-left:0}
+    .portrait {
+      width:94px;height:79px;flex-shrink:0;
+      overflow:hidden;background:#050505;
+      mask-image:linear-gradient(to right,#000 79%,transparent);
     }
-    b {
-      color: var(--hot);
+    .portrait img {width:94px;height:94px;transform:translate(-5px,-9px)}
+    .wordmark {width:166px;flex:none;margin:0 16px 0 1px;color:#fff0d6}
+    @media (max-width:950px) {
+      .wordmark {width:132px;margin-right:4px}
     }
     button,
     select,
@@ -231,12 +231,12 @@
       border-color: var(--hot);
     }
     @media (max-width: 850px) {
-      strong,
+      .wordmark,
       #hint {
         display: none;
       }
       header {
-        padding: 0 6px;
+        padding: 0 6px 0 0;
         gap: 4px;
       }
       button {
@@ -324,7 +324,18 @@
     [hidden] {display:none!important}
   </style>
   <header>
-    <img src="/favicon.ico" width="40" alt="" /><strong><b>CAD</b>AVER</strong
+    <div class="portrait"><img src="/portrait.png" alt="" /></div>
+    <svg class="wordmark" viewBox="0 0 166 26" role="img" aria-label="CADAVER" fill="currentColor" fill-rule="evenodd">
+      <g fill="var(--hot)">
+        <path d="M20 0H5L0 5V21L5 26H20V20H7V6H20Z"/>
+        <path id="letter-a" transform="translate(22)" d="M0 26L7 0H17L24 26H17L16 21H8L7 26ZM9 15H15L12 5Z"/>
+        <path d="M49 0H65L70 5V21L65 26H49ZM56 6V20H63V6Z"/>
+      </g>
+      <path d="M73 26L80 0H90L97 26H90L89 21H81L80 26ZM82 15H88L85 5Z"/>
+      <path d="M92 0H99L104 20L109 0H116L109 26H99Z"/>
+      <path d="M119 0H138V6H126V10H137V16H126V20H138V26H119Z"/>
+      <path d="M142 0H159L163 4V14L159 17L166 26H157L151 18H149V26H142ZM149 6V12H156V6Z"/>
+    </svg
     ><button id="open" data-icon="M2 18V5h7l3 3h10v10z M2 11h20">Open</button
     ><button id="tool" data-icon="M3 6h18M3 12h18M3 18h18M8 3v6M16 9v6M9 15v6">
       Tools</button

@@ -11,7 +11,8 @@ label = "CADAVER";
 /* [Hidden] */
 part = "All"; // cadaver-parts: Tray, Lid
 draft = false; // cadaver-draft
-$fn = draft ? 16 : 80;
+draft_segments = 16; // cadaver-adaptive
+$fn = draft ? draft_segments : 80;
 module rounded(w,d,h,r){
  linear_extrude(h) offset(r=r) square([w-2*r,d-2*r],center=true);
 }

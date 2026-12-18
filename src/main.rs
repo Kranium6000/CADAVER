@@ -202,6 +202,14 @@ fn check(data: &[u8]) -> Result<String> {
     }
     Ok(msg)
 }
+// The first ICO entry is the 256px PNG used in the toolbar.
+fn portrait() -> &'static [u8] {
+    let ico = include_bytes!("../CADAVER.ico");
+    let start = u32::from_le_bytes(ico[18..22].try_into().unwrap()) as usize;
+    let size = u32::from_le_bytes(ico[14..18].try_into().unwrap()) as usize;
+    &ico[start..start + size]
+}
+
 fn main() -> Result<()> {
     let path = std::env::args_os()
         .nth(1)
@@ -351,6 +359,7 @@ fn main() -> Result<()> {
                 "text/javascript",
                 include_bytes!("../ui/three.min.js").to_vec(),
             ),
+            "portrait.png" => ("image/png", portrait().to_vec()),
             "favicon.ico" => ("image/x-icon", include_bytes!("../CADAVER.ico").to_vec()),
             _ if ok => {
                 let mut buf = Vec::new();
@@ -398,4 +407,12 @@ fn mesh_checks() {
     d[96..100].copy_from_slice(&251f32.to_le_bytes());
     let m = check(&d).unwrap();
     assert!(m.contains("Kobra") && m.contains("edges"));
+}
+
+#[test]
+fn toolbar_uses_full_size_png() {
+    let png = portrait();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(&png[16..24], b"\0\0\x01\0\0\0\x01\0");
+    assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
 }
