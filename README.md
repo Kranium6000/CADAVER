@@ -1,4 +1,4 @@
-# CADAVER 1.0.2
+# CADAVER 1.0.3
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
@@ -16,7 +16,7 @@ Put one literal assignment per line at column 1 before modules. Supported values
 
 Run Windows installer under Actions, or follow its PowerShell steps with Rust and NSIS installed. The app binds only to loopback with a per-session token. No model upload. The installer bundles unmodified OpenSCAD, COPYING, the WebView2 SDK runtime bindings, and Three.js under MIT. This development build is unsigned.
 
-Render feedback estimates geometry time from previous runs for the current model and part, using the other quality setting until the requested one has a timing sample. With no sample it shows elapsed time. Transfer percentages measure received bytes. After a parameter edit, a sparse red ASCII overlay briefly marks changes in visible depth between full meshes. It is an approximate visual cue. Disable it in Tools. Reduced motion, wireframe, transparency, sections and Diff suppress it.
+Render feedback estimates geometry time from previous runs for the current model and part, using the other quality setting until the requested one has a timing sample. With no sample it shows elapsed time. Transfer percentages measure received bytes. During slider drags, red ASCII animates on visible preview surfaces closer than the last full mesh. It stops on release. Tiny or isolated changes may be filtered out. It is an approximate visual cue. Disable it in Tools. Reduced motion, wireframe, transparency, sections and Diff suppress it.
 
 Windows dialogs use the short identifier in the window title to locate the owning browser window. Keep CADAVER active while opening a file. The identifier is separate from the session token.
 

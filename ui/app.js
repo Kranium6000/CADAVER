@@ -454,11 +454,12 @@ async function renderPart(id, draft, params, code, part, count) {
 // No OpenSCAD calls, no continuous render loop, no edits to the STL.
 const ink = $("changeInk"), pen = ink.getContext("2d");
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-let previousFull, inkFade, inkFrame = 0;
+let previousFull, fullValues, inkTimer, inkFrame = 0, referenceKey;
+still.addEventListener("change",hideInk);
 function hideInk() {
   inkFrame++;
-  inkFade?.cancel();
-  inkFade = null;
+  clearInterval(inkTimer);
+  inkTimer = null;
   ink.style.opacity = "0";
 }
 const probe = new T.Scene();
@@ -501,7 +502,13 @@ async function paintChanges(before, after) {
       renderer.setRenderTarget(oldTarget);
     }
   }
-  capture(before,samples);
+  // All drafts in a gesture share the last full surface and camera.
+  const key = [before.uuid,cols,rows,...camera.projectionMatrix.elements,
+    ...camera.matrixWorldInverse.elements].join(",");
+  if (key !== referenceKey) {
+    capture(before,samples);
+    referenceKey = key;
+  }
   capture(after,nextSamples);
   // Let the GPU finish both passes without blocking the next interaction.
   const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
@@ -530,21 +537,34 @@ async function paintChanges(before, after) {
   pen.textAlign = "center";
   pen.textBaseline = "middle";
   const chars = "01:+/x#";
-  let painted = false;
+  const cells = [];
+  const changed = i => b[i+3] && (!a[i+3] || depth(b,i)<depth(a,i)-10);
   for(let n=0; n<cols*rows; n++) {
     const i=n*4;
-    if(a[i+3]===b[i+3] && Math.abs(depth(a,i)-depth(b,i))<=1) continue;
-    const seed = Math.imul(n ^ (n>>>5),0x9e3779b1)>>>0;
-    if(seed%100>=28) continue;
-    pen.fillStyle = b[i+3] ? "#e12d21" : "#ff5241";
-    pen.fillText(chars[(seed>>>8)%chars.length],
-      (n%cols+.5)*w/cols, h-(Math.floor(n/cols)+.5)*h/rows);
-    painted = true;
+    // Only the newly visible surface in front of the reference. Never draw
+    // through the model or onto the empty space left by a removed surface.
+    if(!changed(i)) continue;
+    // Reject isolated samples from coarser draft tessellation.
+    const neighbors = [n%cols && changed(i-4), n%cols<cols-1 && changed(i+4),
+      changed(i-4*cols), changed(i+4*cols)];
+    if(neighbors.filter(Boolean).length<2) continue;
+    cells.push([(n%cols+.5)*w/cols,h-(Math.floor(n/cols)+.5)*h/rows]);
   }
-  if(painted) inkFade = ink.animate([{opacity:.52},{opacity:0}],{duration:480,easing:"ease-out"});
+  if(!cells.length) return;
+  function scramble() {
+    pen.clearRect(0,0,w,h);
+    for(const [x,y] of cells) {
+      if(Math.random()>.34) continue;
+      pen.globalAlpha=.48+Math.random()*.52;
+      pen.fillText(chars[Math.floor(Math.random()*chars.length)],x,y);
+    }
+  }
+  pen.fillStyle="#ed281c";
+  ink.style.opacity=".68";
+  scramble();
+  inkTimer=setInterval(scramble,90);
 }
 function markPending() {
-  hideInk();
   clearInterval(pulse);
   pulse=setInterval(updateProgress,100);
 }
@@ -627,12 +647,13 @@ function display(buff, reset, added = null, draft = false) {
     zoom = 1;
   }
   style();
+  if (draft && !reset && previousFull && JSON.stringify(params)!==fullValues) {
+    paintChanges(previousFull,g).catch(error=>console.warn("Change overlay unavailable",error));
+  }
   if (!draft || reset) {
-    if (previousFull && !reset && added === null) {
-      paintChanges(previousFull,g).catch(error=>console.warn("Change overlay unavailable",error));
-    }
     previousFull?.dispose();
     previousFull = draft || added !== null ? null : g;
+    fullValues = JSON.stringify(params);
   }
 }
 let project,
@@ -661,6 +682,7 @@ function feedback(state, detail) {
 }
 function preview(draft = false, detail) {
   feedback(draft ? "Previewing" : "Rendering", detail || "Model");
+  if (!draft || JSON.stringify(params)===fullValues) hideInk();
   markPending();
   if (!draft) generation++;
   const id = ++version;
@@ -1055,11 +1077,17 @@ function controls(saved = {}, selected) {
       refresh();
     };
     if (slider) {
+      let sliding = false;
       slider.oninput = () => {
+        sliding = true;
         sync(+slider.value);
         refresh(true);
       };
-      slider.onchange = () => { commitEdit(); refresh(); };
+      slider.onchange = () => { sliding = false; commitEdit(); refresh(); };
+      // Browsers may omit change when the thumb returns to its starting value.
+      const finish = () => setTimeout(()=>{ if(sliding && slider.isConnected) slider.onchange(); },0);
+      slider.onpointerup = slider.onpointercancel = finish;
+      slider.onblur = finish;
       fineDrag(slider,sync,refresh);
     }
     let back = add(row, "button", "↺");
