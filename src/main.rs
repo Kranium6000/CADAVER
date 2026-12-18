@@ -47,6 +47,7 @@ struct Project {
     window: String,
     path: PathBuf,
     last: Option<PathBuf>,
+    resume: Option<Value>,
 }
 impl Project {
     fn side(&self) -> PathBuf {
@@ -77,8 +78,15 @@ impl Project {
                 self.path = p;
                 self.last = None;
                 Ok(serde_json::to_vec(
-                    &json!({"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"revision":self.revision()?,"variants":presets}),
+                    &json!({"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"resume":self.resume.take(),"revision":self.revision()?,"variants":presets}),
                 )?)
+            }
+            "checkpoint" => {
+                let id = nonce();
+                let file = home().join(format!("resume-{id}.json"));
+                let bytes = serde_json::to_vec(&json!({"path":self.path,"state":v}))?;
+                fs::write(file, bytes)?;
+                Ok(serde_json::to_vec(&id)?)
             }
             "revision" => Ok(serde_json::to_vec(&self.revision()?)?),
             "variants" => {
@@ -203,6 +211,7 @@ fn main() -> Result<()> {
         window: String::new(),
         path: std::path::absolute(path)?,
         last: None,
+        resume: None,
     };
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
         project.path = home().join("Tray.scad");
@@ -230,12 +239,30 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--resume")) {
+        let id = std::env::args().nth(2).ok_or("Missing session")?;
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid session".into());
+        }
+        let file = home().join(format!("resume-{id}.json"));
+        let session: Value = serde_json::from_slice(&fs::read(&file)?)?;
+        project.path = PathBuf::from(session["path"].as_str().ok_or("Missing path")?);
+        project.resume = Some(session["state"].clone());
+        if project.path.is_file() {
+            let _ = fs::remove_file(file);
+        }
+    }
     let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let host = server.server_addr().to_string();
     let token = nonce();
     let url = format!("http://{host}/#{token}");
     let mut native = if cfg!(windows) {
-        command(home().join("Window.exe")).arg(&url).spawn().ok()
+        command(home().join("Window.exe"))
+            .arg(&url)
+            .arg(env!("CARGO_PKG_VERSION"))
+            .arg(std::process::id().to_string())
+            .spawn()
+            .ok()
     } else {
         println!("{url}");
         None

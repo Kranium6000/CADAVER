@@ -1,4 +1,4 @@
-# CADAVER 1.0.0
+# CADAVER 1.0.1
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
@@ -29,3 +29,11 @@ Preview cache holds up to 24 meshes or 64 MiB per open document. Open or Apply c
 - Tools includes finishes, point distance with axis components, and a print check. Solid volume assumes a closed, consistently oriented mesh. Overhang area is an estimate based on face normals. This does not predict support, infill, filament consumption or successful printing.
 - When the open SCAD file changes on disk, including in a locally synced Dropbox folder, use Reload to accept it. Only the main file is monitored. Save variants before reloading. Source edits remain in memory only.
 - Browser regression test on Linux: cargo build, then python tests/smoke.py with OpenSCAD on PATH, Playwright and Chromium installed. CHROMIUM may point to a local Chromium executable.
+
+## Updates
+
+Windows WebView2 builds check the public Kranium6000/CADAVER GitHub releases at startup. Updates in the toolbar opens settings, version notes and a manual check. Automatic download and experimental releases are off by default. Supported experimental tags use -alpha.N, -beta.N or -rc.N. The Edge fallback needs manual updates. GitHub receives the release request, no model data. The installer remains unsigned. Both checksums come from the same GitHub repository.
+
+Update & Restart uses the default per-user installation. Close other copies first. A local session file stores the current model path, code, parameter values, selected parts, camera and pinned reference for restart. Save important work as a variant and keep your source file available. Undo history is session-only. An interrupted update can leave a resume file in the application folder. Settings are in %LOCALAPPDATA%/CADAVER.
+
+The Windows OpenSCAD snapshot is built from openscad/openscad at bd45a510d17b4e9ea9598e0217e0420011f81b2a. See OpenSCAD-COPYING.txt and the matching source archive on Releases.

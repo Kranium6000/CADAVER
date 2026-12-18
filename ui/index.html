@@ -314,6 +314,14 @@
     #legend, #reload {color:#ffd3ad;margin-bottom:12px}
     #analysis {line-height:1.55;white-space:pre-line}
     input[type=range] {touch-action:none}
+  #updatePanel {color:#fff0d6;background:#1b1b1d;border:1px solid #554441;border-radius:12px;padding:24px;width:min(470px,90vw)}
+    #updatePanel::backdrop {background:#080809ad}
+    #updatePanel label {display:block;margin:12px 0}
+    #notes {white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh;overflow:auto}
+    #updateStatus {color:#f5bc96}
+    #install,#updates.available {border-color:var(--hot);color:#ffc7b6}
+    #dismissUpdate {float:right}
+    [hidden] {display:none!important}
   </style>
   <header>
     <img src="/favicon.ico" width="40" alt="" /><strong><b>CAD</b>AVER</strong
@@ -322,10 +330,21 @@
       Tools</button
     ><button id="edit" data-icon="M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18">
       Code</button
+    ><button id="updates" hidden>Updates</button
     ><button id="export" data-icon="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6">
       Export STL
     </button>
   </header>
+  <dialog id="updatePanel">
+    <button id="dismissUpdate">Close</button>
+    <h2 id="updateVersion">CADAVER</h2>
+    <label><input id="automatic" type="checkbox" checked /> Check at startup</label>
+    <label><input id="download" type="checkbox" /> Download automatically</label>
+    <label><input id="experimental" type="checkbox" /> Include experimental releases</label>
+    <button id="check">Check now</button>
+    <p id="updateStatus" role="status"></p><p id="notes"></p>
+    <button id="install" hidden>Update &amp; Restart</button>
+  </dialog>
   <main>
     <div id="view">
       <canvas id="scene"></canvas

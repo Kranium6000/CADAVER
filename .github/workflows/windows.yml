@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v1.0.0 after tests
+        description: Publish v1.0.1 after tests
         type: boolean
         default: true
   push:
@@ -29,7 +29,14 @@ jobs:
           Copy-Item web/lib/net462/Microsoft.Web.WebView2.WinForms.dll .
           Copy-Item web/build/native/x64/WebView2Loader.dll .
           Copy-Item web/LICENSE.txt WebView2-LICENSE.txt
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /platform:x64 /out:Window.exe /win32icon:CADAVER.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.Web.WebView2.Core.dll /r:Microsoft.Web.WebView2.WinForms.dll ".\src\Window.cs"
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /target:winexe /platform:x64 /out:Restart.exe /r:System.Windows.Forms.dll ".\src\Restart.cs"
+          if ($LASTEXITCODE) { exit 1 }
+          & $csc /out:UpdateTest.exe /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:Microsoft.Web.WebView2.Core.dll ".\src\Updates.cs" ".\tests\UpdateTest.cs"
+          if ($LASTEXITCODE) { exit 1 }
+          .\UpdateTest.exe
+          if ($LASTEXITCODE) { exit 1 }
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /platform:x64 /out:Window.exe /win32icon:CADAVER.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.Web.WebView2.Core.dll /r:Microsoft.Web.WebView2.WinForms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll ".\src\Window.cs" ".\src\Updates.cs"
           if ($LASTEXITCODE) { exit 1 }
           Invoke-WebRequest https://files.openscad.org/snapshots/OpenSCAD-2026.12.14-x86-64.zip -OutFile scad.zip
           if ((Get-FileHash scad.zip).Hash -ne 'bb9f8a226025fe07044bef589f46daedc9416f756f602d642bb1ed3f5cfa200f') { throw 'Checksum mismatch' }
@@ -72,10 +79,28 @@ jobs:
           }
           $hash = (Get-FileHash CADAVER-Setup.exe).Hash.ToLower()
           "$hash  CADAVER-Setup.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
-      - name: Publish v1.0.0 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.0')
+      - uses: actions/checkout@v4
+        with:
+          repository: openscad/openscad
+          ref: bd45a510d17b4e9ea9598e0217e0420011f81b2a
+          path: OpenSCAD-source
+          submodules: recursive
+          persist-credentials: false
+      - name: Publish v1.0.1 once
+        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.1')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.0.0 CADAVER-Setup.exe SHA256SUMS.txt --title 'CADAVER v1.0.0' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.0.md
+          $archive = "OpenSCAD-bd45a510-source.tar.gz"
+          tar --exclude=.git -czf $archive OpenSCAD-source
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($tag in @('v0.2.0','v1.0.0')) {
+            $files = gh release view $tag --json assets --jq '.assets[].name'
+            if ($LASTEXITCODE) { exit 1 }
+            if ($files -notcontains $archive) {
+              gh release upload $tag $archive
+              if ($LASTEXITCODE) { exit 1 }
+            }
+          }
+          gh release create v1.0.1 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.1' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.1.md
