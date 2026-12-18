@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
     page.on("pageerror", e=>{ errors.push(e); console.error(e); });
     await page.route("http://127.0.0.1/**", route=>{
       const r=route.request(), key=new URL(r.url()).pathname.slice(1);
-      if(["","app.js","three.js"].includes(key)) return route.fulfill({path:"ui/"+(key||"index.html")});
+      if(["","app.js","three.js"].includes(key)) return route.fulfill({path:"ui/"+(key==="three.js"?"three.min.js":key||"index.html")});
       if(key==="init") return route.fulfill({json:{name:"Tray",code:fs.readFileSync("Tray.scad","utf8"),variants:{}}});
       if(key==="render") return route.fulfill({path:r.postDataJSON().params.height===50?"raised.stl":"smoke.stl"});
       return route.fulfill({status:204});
