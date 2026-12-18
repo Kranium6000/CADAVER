@@ -29,7 +29,7 @@ jobs:
           Copy-Item web/lib/net462/Microsoft.Web.WebView2.WinForms.dll .
           Copy-Item web/build/native/x64/WebView2Loader.dll .
           Copy-Item web/LICENSE.txt WebView2-LICENSE.txt
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /platform:x64 /out:Window.exe /win32icon:CADAVER.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.Web.WebView2.Core.dll /r:Microsoft.Web.WebView2.WinForms.dll src/Window.cs
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /platform:x64 /out:Window.exe /win32icon:CADAVER.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.Web.WebView2.Core.dll /r:Microsoft.Web.WebView2.WinForms.dll ".\src\Window.cs"
           if ($LASTEXITCODE) { exit 1 }
           Invoke-WebRequest https://files.openscad.org/snapshots/OpenSCAD-2026.12.14-x86-64.zip -OutFile scad.zip
           if ((Get-FileHash scad.zip).Hash -ne 'bb9f8a226025fe07044bef589f46daedc9416f756f602d642bb1ed3f5cfa200f') { throw 'Checksum mismatch' }
