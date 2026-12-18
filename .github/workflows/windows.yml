@@ -22,7 +22,7 @@ jobs:
           npm install --ignore-scripts --no-save three@0.160.1
           Copy-Item node_modules/three/build/three.min.js ui/
           Copy-Item node_modules/three/LICENSE Three-LICENSE.txt
-          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3903.40/microsoft.web.webview2.1.0.3903.40.nupkg -OutFile web.zip
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg -OutFile web.zip
           if ((Get-FileHash web.zip).Hash -ne 'ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74') { throw 'WebView2 checksum mismatch' }
           Expand-Archive web.zip web
           Copy-Item web/lib/net462/Microsoft.Web.WebView2.Core.dll .
