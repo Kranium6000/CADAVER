@@ -409,7 +409,25 @@ function updateProgress() {
   }
   fraction.value = (part + f) / count;
 }
+let cache = new Map(), cacheBytes = 0, hits = 0;
+function resetCache() {
+  cache = new Map();
+  cacheBytes = 0;
+  timings.clear();
+}
 async function renderPart(id, draft, params, code, part, count) {
+  // Cache only deterministic, self-contained previews in the current document.
+  const owner = cache;
+  const reusable = code === project.code &&
+    !/\b(include|use|import|surface|rands|import_stl|import_dxf|dxf_dim|dxf_cross)\b/.test(code);
+  const signature = JSON.stringify(params);
+  if (reusable && owner.has(signature)) {
+    const mesh = owner.get(signature);
+    owner.delete(signature);
+    owner.set(signature, mesh);
+    hits++;
+    return mesh;
+  }
   const key = JSON.stringify([params.part, draft]);
   const start = performance.now();
   const job = {
@@ -425,7 +443,7 @@ async function renderPart(id, draft, params, code, part, count) {
   current = job;
   updateProgress();
   const result = await api("render", { params, code }, (ratio) => {
-    if (job.bytes === null) {
+    if (job.bytes === null && owner === cache) {
       const dt = performance.now() - start;
       timings.set(
         key,
@@ -435,6 +453,16 @@ async function renderPart(id, draft, params, code, part, count) {
     job.bytes = ratio;
     updateProgress();
   });
+  const limit = 64 * 1024 * 1024;
+  if (reusable && owner === cache && result.byteLength <= limit) {
+    while (cache.size >= 24 || cacheBytes + result.byteLength > limit) {
+      const oldest = cache.keys().next().value;
+      cacheBytes -= cache.get(oldest).byteLength;
+      cache.delete(oldest);
+    }
+    cache.set(signature, result);
+    cacheBytes += result.byteLength;
+  }
   return result;
 }
 function signalShader(program) {
@@ -585,7 +613,9 @@ function preview(draft = false, detail) {
 }
 async function run() {
   busy = true;
-  while (pending) {
+  jobs: while (pending) {
+    const started = performance.now();
+    hits = 0;
     let { id, draft, epoch } = pending;
     pending = null;
     try {
@@ -606,7 +636,8 @@ async function run() {
       let buf = await renderPart(id, draft, p, code, 0, count);
       if (list.length > 1 && list.length < parts.length) {
         const buffers = [buf];
-        for (const item of list.slice(1))
+        for (const item of list.slice(1)) {
+          if (epoch !== generation) continue jobs;
           buffers.push(
             await renderPart(
               id,
@@ -617,6 +648,7 @@ async function run() {
               count,
             ),
           );
+        }
         let joined = new Uint8Array(
             84 + buffers.reduce((n, x) => n + x.byteLength - 84, 0),
           ),
@@ -637,7 +669,11 @@ async function run() {
           requestAnimationFrame(() => {
             if (id === version) feedback(draft ? "Preview" : "Updated");
           });
-        msg(project.name + ".scad  ·  " + (draft ? "Draft" : "Ready"));
+        const elapsed = Math.round(performance.now() - started);
+        const triangles = (buf.byteLength - 84) / 50;
+        msg(project.name + ".scad · " + (draft ? "Draft" : "Ready") +
+          (hits === count ? " · Cached" : "") + " · " + elapsed +
+          " ms · " + triangles.toLocaleString("en-US") + " tris");
       }
     } catch (e) {
       if (id === version) {
@@ -821,7 +857,7 @@ $("save").onclick = async () => {
 };
 async function load(route) {
   project = await api(route);
-  timings.clear();
+  resetCache();
   $("code").value = project.code;
   $("source").hidden = true;
   variants();
@@ -849,7 +885,7 @@ $("edit").onclick = () => {
   $("source").hidden = !$("source").hidden;
 };
 $("apply").onclick = () => {
-  timings.clear();
+  resetCache();
   project.code = $("code").value;
   variants();
   controls();
