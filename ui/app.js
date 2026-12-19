@@ -182,7 +182,7 @@ function makeFibres(g) {
     cumulative.push(area);
   }
   const lines=[], colors=[], span=g.boundingBox.getSize(new V()).length();
-  for(let j=0;j<68 && area>0;j++) {
+  for(let j=0;j<Math.round(fx.hair*1.36) && area>0;j++) {
     const pick=rand()*area;
     let lo=0,hi=cumulative.length-1;
     while(lo<hi) {
@@ -654,6 +654,20 @@ function clearPending() {
   current=null;
 }
 // Smooth particle fade.
+const fxSpec = [
+  ["chips","Bone fragments",35,0,120,1,""],
+  ["grains","Dust particles",350,0,1200,10,""],
+  ["density","Smoke density",65,0,100,1,"%"],
+  ["size","Smoke size",180,50,300,5,"%"],
+  ["turb","Turbulence",30,0,100,1,"%"],
+  ["drag","Air resistance",45,0,100,1,"%"],
+  ["life","Lifetime",3.5,1,7,.1," s"],
+  ["force","Impact strength",100,0,175,5,"%"],
+  ["stiff","Spring stiffness",100,50,180,5,"%"],
+  ["damp","Damping",100,55,160,5,"%"],
+  ["hair","Hair density",50,0,100,1,"%"]
+];
+const fx = Object.fromEntries(fxSpec.map(([id,,v])=>[id,v]));
 function minJerk(t) {
   t = Math.max(0, Math.min(1, t));
   return t*t*t*(10 + t*(-15 + 6*t));
@@ -679,13 +693,14 @@ function latchStroke(at) {
 // Two coupled masses along the moving edge. The first takes the impulse,
 // the other follows through the spring. Integrate with bounded substeps.
 function impact(speed) {
+  const k=fx.stiff/100, d=fx.damp/100;
   let a=0, b=0, va=33+60*speed, vb=9+24*speed, time=0;
   return t=>{
     while(time<t) {
       const dt=Math.min(1/480,t-time);
-      const coupling=820*(a-b)+5*(va-vb);
-      va-=dt*(2050*a+19*va+coupling);
-      vb-=dt*(1220*b+17*vb-coupling);
+      const coupling=820*k*(a-b)+5*d*(va-vb);
+      va-=dt*(2050*k*a+19*d*va+coupling);
+      vb-=dt*(1220*k*b+17*d*vb-coupling);
       a+=va*dt;
       b+=vb*dt;
       time+=dt;
@@ -727,20 +742,17 @@ function impactEmitter(source,weights,span) {
 function puff(emit,span,energy,tint,floorZ) {
   const vertices=[], drift=[], params=[];
   const random=Math.random;
-  for(let j=0;j<Math.round(35+energy*35);j++) {
+  const mistCount=fx.density ? 112 : 0;
+  for(let j=0;j<mistCount+fx.grains;j++){
+    const fine=j>=mistCount;
     const {p,n}=emit();
-    const gust=n.multiplyScalar(.06+.24*random());
-    gust.z+=.05+.19*random();
-    for(let k=0;k<6;k++){
-      const fine=k>0;
-      const velocity=gust.clone().multiplyScalar(.6+random())
-        .add(new V(random()-.5,random()-.5,random()-.42).multiplyScalar(fine?.27:.1))
-        .multiplyScalar(span*(.58+energy*.55));
-      vertices.push(...p.toArray());
-      drift.push(...velocity.toArray());
-      params.push(random()*random()*.23, fine?1+random()*1.75:1.55+random()*1.55,
-        random()*40, fine?.001+random()*.0028:.038+random()*.067);
-    }
+    const velocity=n.multiplyScalar(fine?.1+.35*random():.11+.08*random());
+    velocity.z+=fine?.08+.2*random():.13;
+    velocity.multiplyScalar(span*(.58+energy*.55)*fx.force/100);
+    vertices.push(...p.toArray());
+    drift.push(...velocity.toArray());
+    params.push(random()**2*.14*fx.life/3.5,fx.life*(fine?.30+.51*random():.67+.28*random()),
+      random()*40, fine?.001+random()*.0028:(.088+.066*random())*fx.size/100);
   }
   const g=new T.BufferGeometry();
   g.setAttribute("position",new T.Float32BufferAttribute(vertices,3));
@@ -749,29 +761,35 @@ function puff(emit,span,energy,tint,floorZ) {
   const m=new T.ShaderMaterial({
     transparent:true,depthWrite:false,
     uniforms:{age:{value:0},span:{value:span},tint:{value:tint},floorZ:{value:floorZ},
-      pixels:{value:900}},
+      pixels:{value:900},density:{value:fx.density/100},
+      turbulence:{value:fx.turb/30},resistance:{value:.25+fx.drag/60}},
     vertexShader:`
       attribute vec3 drift;
       attribute vec4 data4;
-      uniform float age,span,pixels,floorZ;
+      uniform float age,span,pixels,floorZ,turbulence,resistance;
+      varying vec4 field;
       varying vec4 vState;
       void main(){
         float t=max(0.,age-data4.x), f=t/data4.y, s=data4.z;
         float mist=step(.01,data4.w);
-        float drag=mix(1.7,3.8,mist)+.35*sin(s);
+        float drag=resistance*mix(1.7+.35*sin(s),3.8,mist);
         vec3 p=position+drift*(1.-exp(-drag*t))/drag;
-        vec3 wind=vec3(.014+.013*sin(2.2*t+s),.013*cos(1.8*t+s),.008*sin(t*3.+s));
+        vec3 flow=position/span*6.+age*vec3(.85,-.7,.64);
+        vec3 wind=vec3(.016,0.,0.)+turbulence*.014*vec3(sin(flow.y+flow.z),cos(flow.x-flow.z),sin(flow.x+flow.y));
         p+=span*t*(wind+vec3(0.,0.,mix(-.053,.009,mist)));
         p.z=max(floorZ,p.z);
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
         float scale=pixels*projectionMatrix[1][1]*.5/gl_Position.w;
-        float growth=mix(1.,.32+1.6*sqrt(f),mist);
-        gl_PointSize=clamp(data4.w*span*growth*scale,1.,225.);
+        float growth=mix(1.,.52+1.22*sqrt(f),mist);
+        gl_PointSize=clamp(data4.w*span*growth*scale,1.,320.);
+        field=vec4(p/span,gl_PointSize/(scale*span));
         float alpha=smoothstep(0.,.065,t)*(1.-smoothstep(.09,1.,f));
         vState=vec4(t,s,mist,alpha);
       }`,
     fragmentShader:`
       uniform vec3 tint;
+      uniform float age,density,turbulence;
+      varying vec4 field;
       varying vec4 vState;
       float hash(vec2 p){
         vec3 q=fract(vec3(p.xyx)*.1031);
@@ -791,12 +809,13 @@ function puff(emit,span,energy,tint,floorZ) {
         float a=.86*(1.-smoothstep(.1,.5,length(uv)));
         float light=.72+.5*fract(s);
         if(vState.z>.5){
-          float angle=s+.36*sin(s)*t;
-          vec2 p=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*uv;
-          vec2 q=p*4.+s+vec2(.24*t,.4*t);
-          q+=.78*vec2(noise(q+t*.3),noise(q+4.-t*.32));
-          float d=.53*noise(q)+.28*noise(q*2.15-t*.45)+.13*noise(q*4.4+t*.6)+.06*noise(q*9.);
-          a=.29*smoothstep(.19,.81,d)*(1.-smoothstep(.04,.5,length(uv)));
+          // Reconstruct each sprite fragment in the same model-space noise field.
+          vec3 pos=field.xyz+vec3(uv.x,-uv.y,0.)*mat3(viewMatrix)*field.w;
+          vec2 q=vec2(pos.x+.37*pos.y,pos.z+.57*pos.y)*10.-age*vec2(.17,.33);
+          float driftTime=age*turbulence;
+          q+=.78*vec2(noise(q+driftTime*.3),noise(q+4.-driftTime*.32));
+          float d=.53*noise(q)+.28*noise(q*2.15-driftTime*.45)+.13*noise(q*4.4+driftTime*.6)+.06*noise(q*9.);
+          a=density*(.045+.135*smoothstep(.16,.84,d))*(1.-smoothstep(.0,.5,length(uv)));
           light=.55+.65*d;
         }
         gl_FragColor=vec4(tint*light,a*vState.w);
@@ -810,7 +829,7 @@ function puff(emit,span,energy,tint,floorZ) {
   return cloud;
 }
 let stopMotion, sliderGesture = false;
-function settle(oldBox, lastBox, geometry) {
+function settle(oldBox, lastBox, geometry, rate=1, onComplete=null) {
   if (still.matches || measuring || $("axis").selectedIndex || $("over").checked ||
       (!$("flex").checked && !$("chips").checked && !$("dust").checked)) return;
   const end = geometry.boundingBox;
@@ -831,7 +850,7 @@ function settle(oldBox, lastBox, geometry) {
   const lo = end.min.getComponent(axis), floorZ = end.min.z;
   const speed = releaseSpeed;
   const spring = impact(speed);
-  const amp = Math.min(Math.abs(delta)*.22,span*.033,extent*.102)*(.52+.48*speed);
+  const amp = fx.force/100*Math.min(Math.abs(delta)*.22,span*.033,extent*.102)*(.52+.48*speed);
   const cross = axis===0 ? 1 : 0;
   const base = end.min.getComponent(cross);
   const width = end.max.getComponent(cross)-base || 1;
@@ -857,6 +876,7 @@ function settle(oldBox, lastBox, geometry) {
     }
   }
   const emit=($("dust").checked || $("chips").checked) && impactEmitter(source,weights,span);
+  const life=fx.life;
   const energy=Math.min(1,.22+speed*.52+Math.abs(delta)/span*1.6);
   const tint=new T.Color($("color").value);
   let dust, debris, pieces = [], frame, start, last = 0, restored = false;
@@ -884,7 +904,7 @@ function settle(oldBox, lastBox, geometry) {
     draw();
   }
   function scatter() {
-    const count=Math.round(16+energy*30);
+    const count=fx.chips;
     const shard=new T.OctahedronGeometry(1);
     const verts=shard.attributes.position;
     for(let i=0;i<verts.count;i++){
@@ -903,16 +923,16 @@ function settle(oldBox, lastBox, geometry) {
       chip.rotation.set(j,2*j,3*j);
       const velocity=n.multiplyScalar(.14+rand()*.37)
         .add(new V((rand()-.5)*.24,(rand()-.5)*.24,.08+rand()*.37))
-        .multiplyScalar(span*(.58+.58*energy));
+        .multiplyScalar(span*(.58+.58*energy)*fx.force/100);
       pieces.push({chip,velocity,r,shape,spin:8+rand()*25,birth:rand()**2*.17,
-        life:1.35+rand()*1.55,bounce:.28+.25*rand()});
+        life:life*(.38+rand()*.43),bounce:.28+.25*rand()});
       debris.setColorAt(j,tint.clone().multiplyScalar(.62+rand()*.6));
     }
     scene.add(debris);
   }
   function step(now) {
     start ??= now;
-    const t = (now-start)/1000;
+    const t = (now-start)*rate/1000;
     if (still.matches) return finish();
     if (!restored && $("flex").checked && t<.58) {
       const [a,b] = spring(t);
@@ -928,10 +948,10 @@ function settle(oldBox, lastBox, geometry) {
       }
       attr.needsUpdate = true;
     } else restore();
-    if (!dust && t<.32 && $("dust").checked && emit)
+    if (!dust && (fx.grains || fx.density) && t<.32 && $("dust").checked && emit)
       dust=puff(emit,span,energy,tint,floorZ);
     if(dust) dust.material.uniforms.age.value=t;
-    if (!debris && t>=.025 && t<.32 && $("chips").checked && emit) scatter();
+    if (!debris && fx.chips && t>=.025 && t<.32 && $("chips").checked && emit) scatter();
     if (debris) {
       pieces.forEach((piece,j)=>{
         const {chip,velocity,r,shape,life,birth,bounce}=piece;
@@ -958,7 +978,11 @@ function settle(oldBox, lastBox, geometry) {
       debris.instanceMatrix.needsUpdate = true;
     }
     last = t;
-    if (t >= (dust ? 3.34 : debris ? 3.08 : .58)) return finish();
+    if (t >= (dust || debris ? life : .58)) {
+      finish();
+      onComplete?.();
+      return;
+    }
     draw();
     frame = requestAnimationFrame(step);
   }
@@ -1197,6 +1221,7 @@ function feedback(state, detail) {
     dismiss = setTimeout(() => (badge.hidden = true), 850);
 }
 function preview(draft = false, detail) {
+  cancelTests();
   stopMotion?.();
   if (draft) sliderGesture = true;
   feedback(draft ? "Previewing" : "Rendering", detail || "Model");
@@ -1662,7 +1687,9 @@ $("save").onclick = async () => {
   msg("Variant saved · parameter values only");
 };
 async function load(route) {
+  const first=!project;
   project = await api(route);
+  if(first) initEffects(project.effects || {});
   revision = project.revision;
   $("reload").hidden = true;
   baseline = null;
@@ -1680,6 +1707,7 @@ async function load(route) {
   controls(state?.params, state?.parts);
 }
 async function fileAction(action) {
+  cancelTests();
   const buttons = ["open", "export", "slicer"].map($);
   if (buttons.some((b) => b.disabled)) return;
   buttons.forEach((b) => (b.disabled = true));
@@ -1695,8 +1723,10 @@ $("open").onclick = () => fileAction(() => load("open"));
 $("tool").onclick = () => {
   $("source").hidden = true;
   $("tools").hidden = !$("tools").hidden;
+  if($("tools").hidden) cancelTests();
 };
 $("edit").onclick = () => {
+  cancelTests();
   $("tools").hidden = true;
   $("source").hidden = !$("source").hidden;
 };
@@ -1789,5 +1819,86 @@ if(bridge) {
   };
   bridge.postMessage("startup");
 }
+
+let fxTimer, replayTimer, saveTimer, testing=false;
+const fxFlags=["ascii","flex","chips","dust","hair"];
+function storeEffects(){
+  clearTimeout(saveTimer);
+  const flags=Object.fromEntries(fxFlags.map(k=>[k,$(k).checked]));
+  saveTimer=setTimeout(()=>api("effects",{...fx,flags,speed:$("fxRate").value})
+    .catch(()=>msg("Could not save effects settings")),180);
+}
+function cancelTests(){
+  clearTimeout(fxTimer);
+  clearTimeout(replayTimer);
+  $("fxLoop").checked=false;
+  if(testing) stopMotion?.();
+  testing=false;
+}
+function testImpact(){
+  clearTimeout(fxTimer);
+  clearTimeout(replayTimer);
+  if(!mesh?.visible || busy || mesh.userData.diff || measuring || still.matches ||
+      $("over").checked || $("axis").selectedIndex || mesh.geometry.attributes.position.count>300000 ||
+      !($("chips").checked || $("dust").checked || $("flex").checked)){
+    cancelTests();
+    msg("Impact needs an idle solid up to 100k triangles, motion enabled and inspection modes off.");
+    return;
+  }
+  stopMotion?.();
+  const end=mesh.geometry.boundingBox, from=end.clone();
+  from.max.z-=end.getSize(new V()).z*.5;
+  testing=true;
+  const old=releaseSpeed;
+  releaseSpeed=.72;
+  settle(from,end,mesh.geometry,+$("fxRate").value,()=>{
+    testing=false;
+    if($("fxLoop").checked) replayTimer=setTimeout(testImpact,280);
+  });
+  releaseSpeed=old;
+}
+function editFX(){
+  storeEffects();
+  if(testing || $("fxLoop").checked){
+    clearTimeout(replayTimer);
+    clearTimeout(fxTimer);
+    fxTimer=setTimeout(testImpact,130);
+  }
+}
+function initEffects(saved={}){
+  for(const [id,,v,min,max] of fxSpec){
+    const range=$("fx-"+id);
+    range.value=Number.isFinite(saved[id])?Math.max(min,Math.min(max,saved[id])):v;
+    range.oninput();
+  }
+  for(const k of fxFlags) $(k).checked=saved.flags?.[k]!==false;
+  $("fxRate").value=["1","0.5","0.25"].includes(saved.speed)?saved.speed:"1";
+}
+for(const [id,name,v,min,max,step,unit] of fxSpec){
+  const row=add($("fxRanges"),"label");
+  add(row,"span",name);
+  const range=add(row,"input"), out=add(row,"output");
+  Object.assign(range,{id:"fx-"+id,type:"range",min,max,step,value:v});
+  range.oninput=()=>{
+    fx[id]=+range.value;
+    out.textContent=range.value+unit;
+    if(id==="hair" && fibres) {
+      scene.remove(fibres);
+      fibres.geometry.dispose();
+      fibres.material.dispose();
+      fibres=null;
+    }
+  };
+}
+$("fxPanel").oninput=e=>{
+  e.stopPropagation();
+  if(e.target.id==="fxLoop") return;
+  if(e.target.id==="fx-hair" || e.target.id==="hair") draw();
+  editFX();
+};
+$("fxLoop").onchange=()=> $("fxLoop").checked ? testImpact() : cancelTests();
+$("fxPlay").onclick=testImpact;
+$("fxReset").onclick=()=>{cancelTests();initEffects();storeEffects();draw();};
+$("fxPanel").ontoggle=()=>{if(!$("fxPanel").open) cancelTests();};
 
 load("init");

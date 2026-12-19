@@ -21,6 +21,10 @@ fn command(p: impl AsRef<std::ffi::OsStr>) -> Command {
     }
     c
 }
+fn effects_path() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir).join("CADAVER").join("effects.json")
+}
 fn home() -> PathBuf {
     std::env::current_exe()
         .unwrap()
@@ -103,6 +107,14 @@ impl Project {
     }
     fn api(&mut self, route: &str, v: Value) -> Result<Vec<u8>> {
         match route {
+            "effects" => {
+                let path = effects_path();
+                let data = serde_json::to_vec(&v)?;
+                if !v.is_object() || data.len() > 4096 { return Err("Invalid effects settings".into()); }
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(path, data)?;
+                Ok(b"{}".to_vec())
+            }
             "open" | "init" => {
                 let p = if route == "open" {
                     pick(&self.window, "open", "")?
@@ -119,10 +131,12 @@ impl Project {
                 if !presets.is_object() {
                     return Err("Invalid variant file".into());
                 }
+                let effects = fs::read(effects_path()).ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
                 self.path = p;
                 self.last = None;
                 Ok(serde_json::to_vec(
-                    &json!({"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"resume":self.resume.take(),"revision":self.revision()?,"variants":presets}),
+                    &json!({"effects":effects,"name":self.path.file_stem().unwrap().to_string_lossy(),"code":code,"resume":self.resume.take(),"revision":self.revision()?,"variants":presets}),
                 )?)
             }
             "checkpoint" => {

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v1.0.10 after tests
+        description: Publish v1.0.11 after tests
         type: boolean
         default: true
   push:
@@ -94,8 +94,8 @@ jobs:
           path: OpenSCAD-source
           submodules: recursive
           persist-credentials: false
-      - name: Publish v1.0.10 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.10')
+      - name: Publish v1.0.11 once
+        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.11')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,5 +105,5 @@ jobs:
           python -c "import tarfile,sys; f=tarfile.open(sys.argv[1],'w:gz',compresslevel=2); f.add('OpenSCAD-source',filter=lambda i: None if '.git' in i.name.split('/') else i); f.close()" $archive
           if ($LASTEXITCODE -or !(Test-Path $archive)) { throw 'Source archive creation failed' }
           Get-Item $archive
-          Write-Host "Publishing v1.0.10"
-          gh release create v1.0.10 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.10' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.10.md
+          Write-Host "Publishing v1.0.11"
+          gh release create v1.0.11 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.11' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.11.md

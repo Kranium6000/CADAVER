@@ -177,6 +177,15 @@
     #tools {
       width: 242px;
     }
+    #tools:has(#fxPanel[open]) {width:min(360px,95%)}
+    #fxPanel summary {margin:8px 0;color:#ffe9d4}
+    #fxPanel button,#fxRate {padding:6px 9px;font-size:13px}
+    #fxPlay {background:#d53326;color:white}
+    #fxRanges label {display:grid;grid-template-columns:110px 1fr 48px;align-items:center;gap:6px;height:29px;font-size:13px}
+    #fxRanges input {width:100%;min-width:0;margin:0}
+    #fxRanges output {text-align:right;color:#ffd9c8;font-variant-numeric:tabular-nums}
+    #fxPanel .row {font-size:13px;gap:6px;margin:6px 0;flex-wrap:wrap}
+    #fxPanel .fxFlags {display:grid;grid-template-columns:1fr 1fr;gap:5px;font-size:13px}
     #source {
       width: min(580px, 95%);
       height: 78%;
@@ -368,11 +377,21 @@
         <div class="row">
           <input id="grid" type="checkbox" checked /> Grid · 10 / 50 mm
         </div>
-        <label class="row"><input id="ascii" type="checkbox" checked /> ASCII change marks</label>
-        <label class="row"><input id="flex" type="checkbox" checked /> Flex on release</label>
-        <label class="row"><input id="chips" type="checkbox" checked /> Falling particles</label>
-        <label class="row"><input id="dust" type="checkbox" checked /> Impact dust</label>
-        <label class="row"><input id="hair" type="checkbox" checked /> Fine hairs on zoom</label>
+        <details id="fxPanel"><summary>Effects</summary>
+          <div class="row"><button id="fxPlay">Test Impact</button>
+            <label><input id="fxLoop" type="checkbox" /> Loop Preview</label>
+            <select id="fxRate" aria-label="Preview speed" title="Preview speed"><option value="1">100%</option><option value="0.5">50%</option><option value="0.25">25%</option></select>
+          </div>
+          <div id="fxRanges"></div>
+          <div class="fxFlags">
+        <label ><input id="ascii" type="checkbox" checked /> ASCII marks</label>
+        <label ><input id="flex" type="checkbox" checked /> Flex on release</label>
+        <label ><input id="chips" type="checkbox" checked /> Fragments</label>
+        <label ><input id="dust" type="checkbox" checked /> Impact dust</label>
+        <label ><input id="hair" type="checkbox" checked /> Zoom hairs</label>
+          </div>
+          <div class="row"><button id="fxReset">Reset Defaults</button></div>
+        </details>
         <div class="row"><input id="wire" type="checkbox" /> Wireframe</div>
         <div class="row"><input id="ghost" type="checkbox" /> Transparent</div>
         <div class="row">

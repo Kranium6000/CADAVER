@@ -7,11 +7,14 @@ const assert = require("node:assert/strict");
   try {
     const page = await browser.newPage({reducedMotion:"no-preference"});
     const errors = [];
+    let renders=0, settings;
     page.on("pageerror", e=>{ errors.push(e); console.error(e); });
     await page.route("http://127.0.0.1/**", route=>{
       const r=route.request(), key=new URL(r.url()).pathname.slice(1);
       if(["","app.js","three.js"].includes(key)) return route.fulfill({path:"ui/"+(key==="three.js"?"three.min.js":key||"index.html")});
-      if(key==="init") return route.fulfill({json:{name:"Tray",code:fs.readFileSync("Tray.scad","utf8"),variants:{}}});
+      if(key==="effects"){settings=r.postDataJSON();return route.fulfill({json:{}});}
+      if(key==="render") renders++;
+      if(key==="init") return route.fulfill({json:{name:"Tray",effects:settings,code:fs.readFileSync("Tray.scad","utf8"),variants:{}}});
       if(key==="render") return route.fulfill({path:r.postDataJSON().params.height===50?"raised.stl":"smoke.stl"});
       return route.fulfill({status:204});
     });
@@ -41,6 +44,23 @@ const assert = require("node:assert/strict");
       zoom=2.4; draw();
       return f===fibres && f.visible && !renderer.getContext().getError();
     }));
+    const before=renders;
+    await page.click("#tool");
+    await page.click("#fxPanel summary");
+    await page.evaluate(()=>{
+      const field=document.getElementById("fx-grains");
+      field.value=500;
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await page.click("#fxLoop");
+    await page.waitForFunction("testing && scene.children.some(o=>o.isPoints && o.geometry.attributes.position.count===612)");
+    await page.waitForTimeout(300);
+    await page.click("#fxLoop");
+    assert.equal(renders,before);
+    assert.equal(settings.grains,500);
+    await page.reload();
+    await page.waitForFunction("!!previousFull && !busy");
+    assert.equal(await page.inputValue("#fx-grains"),"500");
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e); process.exitCode=1;});

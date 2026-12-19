@@ -31,7 +31,7 @@ g.computeBoundingBox();
 const old = g.boundingBox.clone();
 old.max.z=30;
 const exact = g.attributes.position.array.slice();
-eval(source.slice(source.indexOf("function minJerk("),source.indexOf("// Keep the full-detail")) + `
+eval(source.slice(source.indexOf("const fxSpec ="),source.indexOf("// Keep the full-detail")) + `
 assert.equal(minJerk(.5),.5);
 const slider={min:0,max:100,value:10};
 sampleStroke(slider,0,true);
