@@ -2000,7 +2000,7 @@ async function requestRevision(demo){
   if(pendingTurn || busy || difference) return msg("Finish the current preview first.");
   const message=demo?"Raise the tray to 50 mm.":$("promptText").value.trim();
   if(!message) return $("promptText").focus();
-  if(!demo && $("code").value!==project.code) return msg("Apply or discard your code edits first.");
+  if(!demo && $("code").value!==project.code.replace(/\r\n?/g,"\n")) return msg("Apply or discard your code edits first.");
   const request={message,code:project.code,params:snapshot(),point:anchor,parent:selectedRev};
   pendingTurn=true;
   const keys=["open","submitTurn","demoRun","apply","promptText"];
@@ -2010,7 +2010,7 @@ async function requestRevision(demo){
     const row=await api(demo?"lab-demo":"lab-send",request);
     labRows.push(row);
     if(!demo) $("promptText").value="";
-    if(JSON.stringify(request.params)===JSON.stringify(snapshot()) && $("code").value===project.code && !busy){
+    if(JSON.stringify(request.params)===JSON.stringify(snapshot()) && $("code").value===project.code.replace(/\r\n?/g,"\n") && !busy){
       activate(labRows.length);
       $("connection").textContent="V"+row.index+" saved locally";
     } else {
