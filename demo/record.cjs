@@ -48,6 +48,12 @@ const {execFileSync}=require("node:child_process");
       },[index,z]);
       const repeats=2;
       await p.waitForTimeout(900);
+      if(index===2){
+        await p.evaluate(()=>{document.getElementById("tools").hidden=false;document.getElementById("fxPanel").open=true;});
+        await p.waitForTimeout(150);
+        await snap(55);
+        await p.evaluate(()=>{document.getElementById("tools").hidden=true;});
+      }
       await snap(17);
       await p.evaluate(()=>{
         window.timedEvent=(name,at)=>{
@@ -70,7 +76,7 @@ const {execFileSync}=require("node:child_process");
 
       await p.evaluate(ms=>{window.tick=null;window.timedEvent("change",ms);},steps*repeats*1000/30+5);
       await p.waitForFunction("!!window.tick && !busy");
-      for(let j=0;j<=(z===6?12:110);j++){
+      for(let j=0;j<=(z===6?12:117);j++){
         await p.evaluate(t=>{if(stopMotion) window.tick(t)},1000+j*1000/30);
         if(j===15 && z!==6 && !await p.evaluate(()=>scene.children.some(o=>o.isPoints) && !renderer.getContext().getError())) throw Error("Missing dust or WebGL error");
         await snap();
