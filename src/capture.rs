@@ -43,6 +43,61 @@ fn store(dir:&std::path::Path,v:&Value)->Result<String>{
     fs::rename(tmp,item(dir,&id)?)?;
     Ok(id)
 }
+// The phone sends a JSON frame list followed by mono PCM16, not a media container.
+fn clip(dir:&std::path::Path,data:&[u8])->Result<String>{
+    let n=u32::from_le_bytes(data.get(..4).ok_or("Header")?.try_into()?) as usize;
+    let frames:Vec<Value>=serde_json::from_slice(data.get(4..4+n).ok_or("Frames")?)?;
+    let pcm=&data[4+n..];
+    if pcm.len()<16000 || pcm.len()>32_000*61 || pcm.len()%2!=0 || !(1..=30).contains(&frames.len()){return Err("Clip length".into());}
+    for f in &frames {
+        let v=json!({"clean":f["image"],"marked":f["image"],"thumb":f["thumb"],"marks":[],"note":""});
+        validate(&v)?;
+        if f["time"].as_f64().is_none_or(|t|t<0. || t>61.){return Err("Frame time".into());}
+    }
+    let id=nonce();
+    let file=item(dir,&id)?;
+    let len=pcm.len() as u32;
+    let mut wav=b"RIFF".to_vec();
+    wav.extend((36+len).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\x00\x7d\0\0\x02\0\x10\0data");
+    wav.extend(len.to_le_bytes());wav.extend(pcm);
+    fs::write(file.with_extension("wav"),wav)?;
+    let tmp=file.with_extension("part");
+    fs::write(&tmp,serde_json::to_vec(&json!({"frames":frames,"thumb":frames[0]["thumb"],"note":"Video · Review on PC"}))?)?;
+    fs::rename(tmp,file)?;
+    Ok(id)
+}
+pub fn transcribe(dir:&std::path::Path,id:&str)->Result<Value>{
+    let path=item(dir,id)?.with_extension("wav");
+    if !path.is_file(){return Err("Missing recording".into());}
+    let cache=path.with_extension("speech");
+    if cache.exists(){return Ok(serde_json::from_slice(&fs::read(cache)?)?);}
+    let bin=home().join("speech");
+    let tmpdir=dir.join("speech");fs::create_dir_all(&tmpdir)?;
+    let prefix=tmpdir.join(nonce());
+    let mut child=command(bin.join("whisper-cli.exe")).current_dir(&bin)
+        .args(["-m","model.bin","-l","sv","-t","6","-oj","-ml","54","-sow","-of"]).arg(&prefix).arg("-f").arg(&path).spawn()?;
+    let start=Instant::now();
+    loop {
+        if let Some(status)=child.try_wait()? {
+            if !status.success(){return Err("Whisper failed. Enter the transcript manually.".into());}
+            break;
+        }
+        if start.elapsed()>Duration::from_secs(240){let _=child.kill();let _=child.wait();return Err("Speech timeout".into());}
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let output=prefix.with_extension("json");
+    let bytes=fs::read(&output)?;
+    fs::remove_file(output)?;
+    let obj:Value=serde_json::from_slice(&bytes)?;
+    let mut lines=Vec::new();
+    for row in obj["transcription"].as_array().ok_or("Missing transcript")?{
+        lines.push(format!("[{:.1}s] {}",row["offsets"]["from"].as_f64().unwrap_or_default()/1000.,row["text"].as_str().unwrap_or("").trim()));
+    }
+    let result=json!({"text":lines.join("\n")});
+    fs::write(cache,serde_json::to_vec(&result)?)?;
+    Ok(result)
+}
 fn listen(dir:PathBuf,ip:Ipv4Addr)->Result<String>{
     let server=Server::http((ip,0)).map_err(|e|e.to_string())?;
     let host=server.server_addr().to_string();
@@ -66,12 +121,13 @@ fn listen(dir:PathBuf,ip:Ipv4Addr)->Result<String>{
                    .with_header(Header::from_bytes("X-Frame-Options","DENY").unwrap()));
                 continue;
             }
-            if r.url()!="/photo" || r.method().as_str()!="POST" || header("X-Capture")!=token {
+            let video=r.url()=="/clip";
+            if (!video && r.url()!="/photo") || r.method().as_str()!="POST" || header("X-Capture")!=token {
                 let _=r.respond(Response::empty(403));continue;
             }
             let mut data=Vec::new();
             let ok=r.as_reader().take(MAX as u64+1).read_to_end(&mut data).is_ok() && data.len()<=MAX &&
-              valid() && serde_json::from_slice::<Value>(&data).ok().and_then(|v|store(&dir,&v).ok()).is_some();
+              valid() && if video{clip(&dir,&data).is_ok()}else{serde_json::from_slice::<Value>(&data).ok().and_then(|v|store(&dir,&v).ok()).is_some()};
             if ok { count+=1; }
             let _=r.respond(Response::empty(if ok{201}else{400}));
         }
@@ -83,6 +139,16 @@ pub fn api(dir:PathBuf,route:&str,v:Value)->Result<Vec<u8>>{
     Ok(serde_json::to_vec(&match route {
         "lab-pair"=>json!({"url":listen(dir,local()?)?}),
         "lab-stop"=>{close();json!({})},
+        "lab-review"=>{
+            let file=item(&dir,id)?.with_extension("review");
+            if let Some(data)=v.get("data"){
+                let bytes=serde_json::to_vec(data)?;
+                if bytes.len()>100000{return Err("Review too large".into());}
+                fs::write(file,bytes)?;
+                json!({})
+            }else if file.exists(){serde_json::from_slice(&fs::read(file)?)?}else{json!({})}
+        },
+        "lab-speech"=>transcribe(&dir,id)?,
         "lab-photo"=>read(&dir,id)?,
         "lab-save-photo"=>json!({"id":store(&dir,&v)?}),
         "lab-photos"=>{
@@ -119,4 +185,22 @@ fn transfer(){
     assert_eq!(fs::read_dir(&d).unwrap().count(),1);
     assert!(item(&d,"../").is_err());
     close();fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn clip_roundtrip(){
+    let dir=std::env::temp_dir().join(nonce());
+    fs::create_dir(&dir).unwrap();
+    let jpeg="data:image/jpeg;base64,/9j/AA==";
+    let header=serde_json::to_vec(&json!([{"time":0.4,"image":jpeg,"thumb":jpeg}])).unwrap();
+    let mut packet=(header.len() as u32).to_le_bytes().to_vec();
+    packet.extend(header);
+    assert!(clip(&dir,&packet).is_err());
+    packet.extend(vec![0u8;32000]);
+    let id=clip(&dir,&packet).unwrap();
+    let wav=fs::read(item(&dir,&id).unwrap().with_extension("wav")).unwrap();
+    assert_eq!(wav.len(),32044);
+    assert_eq!(&wav[36..40],b"data");
+    assert_eq!(read(&dir,&id).unwrap()["frames"][0]["time"],0.4);
+    fs::remove_dir_all(dir).unwrap();
 }

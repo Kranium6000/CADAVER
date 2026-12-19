@@ -512,8 +512,28 @@ body.noChat aside{display:block}
     ><span id="dims"></span>
   </footer>
   <script src="three.js"></script>
-  <dialog id="pairBox" style="background:#19191b;color:ivory;width:335px;border:1px solid #555;border-radius:12px">
-  <h2>Capture</h2><div id="qr"></div><p>Scan on the same trusted Wi-Fi. Local HTTP is unencrypted. Anyone with this link can upload for 10 minutes or 24 photos.</p>
+  <dialog id="videoReview" style="background:#19191b;color:ivory;width:min(820px,94vw);border:1px solid #474747;border-radius:12px;padding:20px">
+<style>
+#videoReview textarea{width:100%;background:#27272a;color:ivory;padding:10px;font:14px/1.45 Segoe UI,sans-serif;resize:vertical;min-height:110px}
+#videoFrames{display:flex;gap:8px;overflow-x:auto;margin:12px 0}
+#videoFrames button{display:block;flex:none;padding:4px}
+#videoFrames img{display:block;width:94px;height:68px;object-fit:contain}
+#videoFrames [aria-pressed=true]{border:2px solid #ff6656}
+#videoReview p{font-size:13px;color:#d1c7bb}
+</style>
+<button id="exitVideo" style="float:right">Close</button><h2>Evidence / Video</h2>
+<img id="videoStill" style="width:100%;height:25vh;object-fit:contain;background:#111">
+<div id="videoFrames"></div>
+<p>Click frames to include or exclude them. Check the spoken measurements below. Click a timestamp to preview the closest frame.</p>
+<textarea id="speechText" placeholder="Swedish transcript · edit uncertain measurements here"></textarea>
+<p id="speechStatus" role="status"></p>
+<button id="speechRetry">Transcribe locally</button> <button id="draftBrief">Send transcript + frames to Codex</button>
+<p>Review the instructions before adding them to the project message. Audio stays on this PC.</p>
+<textarea id="briefText" placeholder="Editable instructions"></textarea>
+<button id="useBrief">Add to message</button>
+</dialog>
+<dialog id="pairBox" style="background:#19191b;color:ivory;width:335px;border:1px solid #555;border-radius:12px">
+  <h2>Capture</h2><div id="qr"></div><p>Scan on the same trusted Wi-Fi. Local HTTP is unencrypted. Anyone with this link can upload for 10 minutes or 24 uploads.</p>
   <button id="stopPair">Stop</button> <button id="hidePair">Hide</button></dialog>
   <dialog id="editBox" style="background:#19191b;border:0"><button id="closeEdit">Close</button><br><iframe id="editorPhoto" style="width:60vw;height:78vh;border:0"></iframe></dialog>
   <script src="qr.js"></script>

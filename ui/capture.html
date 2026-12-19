@@ -12,6 +12,12 @@ small,p{font-size:13px;color:#c0b9b1}#send{background:#e94939;border:0;color:whi
 </style>
 <header><b>CADAVER</b>Capture</header>
 <section id="sources"><label>Take photo<input hidden type="file" accept="image/*" capture="environment"></label><label>Photo library<input id="files" hidden type="file" accept="image/*" multiple></label></section>
+<section id="videos"><label>Record video<input hidden id="record" type="file" capture="environment" accept="video/*"></label><label>Choose video<input hidden id="movie" type="file" accept="video/*"></label></section>
+<div id="clipPanel" hidden>
+<video id="film" playsinline controls muted preload="auto" style="width:100%;max-height:34vh"></video>
+<p>Up to 60 s · 120 MB. Say dimensions in Swedish and hold the calipers in view. Only audio and sampled frames go to the PC over local HTTP.</p>
+<button id="uploadClip" style="background:#bf3228;width:100%">Send video evidence to PC</button>
+</div>
 <p id="status">Add photos to Evidence on your PC. Only use trusted Wi-Fi.</p>
 <main hidden id="work">
 <section id="pages"></section>
@@ -67,7 +73,7 @@ async function show(q){
  el("send").textContent=embedded?"Save a copy":"Send to PC ("+queue.length+")";
  draw();
 }
-document.querySelectorAll('[type=file]').forEach(i=>i.onchange=()=>{
+document.querySelectorAll('#sources [type=file]').forEach(i=>i.onchange=()=>{
  const items=Array.from(i.files,file=>({file,note:"",marks:[]}));
  if(!items.length)return;
  queue.push(...items);i.value="";show(items[0]);
@@ -134,5 +140,63 @@ el("send").onclick=async()=>{
   say("Saved to Evidence on your PC.");el("work").hidden=true;
  }catch(e){say("Transfer failed. "+e.message+" Retry or scan a new code.")}
  finally{document.body.inert=false}
+};
+el("videos").hidden=embedded;
+let movieFile;
+const film=el("film");
+for(const id of ["record","movie"])el(id).onchange=e=>{
+ const file=e.target.files[0];if(!file)return;
+ if(file.size>120000000)return say("Trim to 120 MB or less first.");
+ if(movieFile)URL.revokeObjectURL(film.src);
+ movieFile=file;film.src=URL.createObjectURL(file);film.load();
+ el("clipPanel").hidden=false;say("Review the clip before sending.");
+};
+function waitMedia(event){
+ return new Promise((resolve,reject)=>{
+  const finish=err=>{
+   clearTimeout(timer);film.removeEventListener(event,on);film.removeEventListener("error",fail);
+   if(err)reject(err);else resolve();
+  };
+  const on=()=>finish(),fail=()=>finish(Error("Cannot decode video. Try a shorter H.264 / AAC clip."));
+  const timer=setTimeout(fail,15000);
+  film.addEventListener(event,on);film.addEventListener("error",fail);
+ });
+}
+el("uploadClip").onclick=async()=>{
+ document.body.inert=true;
+ try{
+  film.pause();
+  if(film.readyState<1)await waitMedia("loadedmetadata");
+  const seconds=film.duration;
+  if(!(seconds>=.5&&seconds<=60))throw Error("Choose a clip between 0.5 and 60 seconds.");
+  say("Extracting audio…");
+  const ctx=new OfflineAudioContext(1,1,16000);
+  const audio=await ctx.decodeAudioData(await movieFile.arrayBuffer());
+  const samples=audio.getChannelData(0),pcm=new Int16Array(samples.length);
+  for(let i=0;i<samples.length;i++)pcm[i]=Math.round(32767*Math.max(-1,Math.min(1,samples[i])));
+  const frames=[],n=Math.min(30,Math.ceil(seconds)),canvas=document.createElement("canvas");
+  function jpeg(size){
+   const ratio=Math.min(1,size/Math.max(film.videoWidth,film.videoHeight));
+   canvas.width=Math.round(film.videoWidth*ratio);canvas.height=Math.round(film.videoHeight*ratio);
+   canvas.getContext("2d").drawImage(film,0,0,canvas.width,canvas.height);
+   return canvas.toDataURL("image/jpeg",.74);
+  }
+  for(let j=0;j<n;j++){
+   say("Sampling frame "+(j+1)+" / "+n);
+   const time=(j+.5)*seconds/n;
+   const done=waitMedia("seeked");film.currentTime=time;await done;
+   frames.push({time:+time.toFixed(2),image:jpeg(896),thumb:jpeg(160)});
+  }
+  const bytes=new TextEncoder().encode(JSON.stringify(frames));
+  const packet=new Blob([new Uint32Array([bytes.length]),bytes,pcm]);
+  if(packet.size>12000000)throw Error("Too much detail. Trim the clip and retry.");
+  say("Sending audio and frames…");
+  const res=await fetch("/clip",{method:"POST",headers:{"X-Capture":location.hash.slice(1)},body:packet});
+  if(!res.ok)throw Error("Check the session and try again.");
+  say("Saved in Evidence. Open the video on your PC to transcribe.");
+  el("clipPanel").hidden=true;URL.revokeObjectURL(film.src);movieFile=null;
+  el("movie").value=el("record").value="";
+ }catch(e){say("Video failed. "+e.message);}
+ finally{document.body.inert=false;}
 };
 </script></html>
