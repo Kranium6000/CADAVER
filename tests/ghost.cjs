@@ -25,8 +25,8 @@ let next;
 const requestAnimationFrame = fn => {next=fn; return 1};
 const cancelAnimationFrame = () => {next=null};
 const draw = () => {};
-const $ = id => ({selectedIndex:0,checked:id!=="over",addEventListener(){}});
-const g = new T.BoxGeometry(120,78,50).translate(0,0,25);
+const $ = id => ({value:"#6688cc",selectedIndex:0,checked:id!=="over",addEventListener(){}});
+const g = new T.BoxGeometry(120,78,50).toNonIndexed().translate(0,0,25);
 g.computeBoundingBox();
 const old = g.boundingBox.clone();
 old.max.z=30;
@@ -58,10 +58,18 @@ for(const interrupt of [true,false]){
   assert.notDeepEqual(g.attributes.position.array,exact);
   next(140);
   assert.equal(scene.children.length,2);
-  assert.ok(scene.children.some(c=>c.isPoints));
+  const cloud=scene.children.find(c=>c.isPoints);
+  assert.equal(cloud.material.uniforms.tint.value.getHex(),0x6688cc);
+  const roots=cloud.geometry.attributes.position;
+  assert.ok(new Set(roots.array).size>30);
+  const props=cloud.geometry.attributes.data4;
+  assert.ok(Array.from({length:props.count},(_,i)=>props.getY(i)).some(v=>v>1.5));
+  next(1500);
+  assert.ok(stopMotion);
+  assert.deepEqual(g.attributes.position.array,exact);
   if(interrupt) stopMotion();
   else {
-    for(let i=160;i<=900 && next;i+=16) next(i);
+    for(let i=1516;i<=3550 && next;i+=16) next(i);
   }
   assert.equal(scene.children.length,0);
   assert.deepEqual(g.attributes.position.array,exact);

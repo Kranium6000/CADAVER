@@ -693,43 +693,118 @@ function impact(speed) {
     return [a,b];
   };
 }
-// Fine suspended grit with drag, a small upward impulse and a fading soft core.
-function puff(source,rim,span,speed) {
-  const count=82+Math.round(58*speed), vertices=[], drift=[], sizes=[];
-  for(let i=0;i<count;i++) {
-    const index=rim[Math.floor(Math.random()*rim.length)];
-    vertices.push(source[index],source[index+1],source[index+2]);
-    const v=(.18+.36*Math.random())*(.78+.5*speed)*span;
-    drift.push((Math.random()-.5)*v,(Math.random()-.5)*v,(.09+.52*Math.random())*v);
-    sizes.push(1.7+Math.random()**3*10);
+// Area-weighted STL sampling. Bias towards the moving end without concentrating
+// the whole burst on the vertices of a few densely tessellated corners.
+function impactEmitter(source,weights,span) {
+  const pos=new T.BufferAttribute(source,3), tri=new T.Triangle();
+  const cdf=[], ids=[];
+  let sum=0;
+  for(let i=0;i<pos.count;i+=3) {
+    tri.setFromAttributeAndIndices(pos,i,i+1,i+2);
+    const w=(weights[i]+weights[i+1]+weights[i+2])/3;
+    const area=tri.getArea()*w*w;
+    if(area>0) {sum+=area; cdf.push(sum); ids.push(i);}
+  }
+  if(!sum) return null;
+  return ()=>{
+    const pick=Math.random()*sum;
+    let lo=0,hi=ids.length-1;
+    while(lo<hi){
+      const m=(lo+hi)>>1;
+      if(cdf[m]<pick) lo=m+1; else hi=m;
+    }
+    const i=ids[lo];
+    tri.setFromAttributeAndIndices(pos,i,i+1,i+2);
+    const n=tri.getNormal(new V());
+    const a=Math.sqrt(Math.random()), b=Math.random();
+    const p=tri.a.clone().multiplyScalar(1-a).addScaledVector(tri.b,a*(1-b))
+      .addScaledVector(tri.c,a*b).addScaledVector(n,span*.001);
+    return {p,n};
+  };
+}
+
+// A single draw call for turbulent dust wisps and individually drifting grains.
+function puff(emit,span,energy,tint,floorZ) {
+  const vertices=[], drift=[], params=[];
+  const random=Math.random;
+  for(let j=0;j<Math.round(35+energy*35);j++) {
+    const {p,n}=emit();
+    const gust=n.multiplyScalar(.06+.24*random());
+    gust.z+=.05+.19*random();
+    for(let k=0;k<6;k++){
+      const fine=k>0;
+      const velocity=gust.clone().multiplyScalar(.6+random())
+        .add(new V(random()-.5,random()-.5,random()-.42).multiplyScalar(fine?.27:.1))
+        .multiplyScalar(span*(.58+energy*.55));
+      vertices.push(...p.toArray());
+      drift.push(...velocity.toArray());
+      params.push(random()*random()*.23, fine?1+random()*1.75:1.55+random()*1.55,
+        random()*40, fine?.001+random()*.0028:.038+random()*.067);
+    }
   }
   const g=new T.BufferGeometry();
   g.setAttribute("position",new T.Float32BufferAttribute(vertices,3));
   g.setAttribute("drift",new T.Float32BufferAttribute(drift,3));
-  g.setAttribute("diameter",new T.Float32BufferAttribute(sizes,1));
+  g.setAttribute("data4",new T.Float32BufferAttribute(params,4));
   const m=new T.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{age:{value:0},span:{value:span}},
+    uniforms:{age:{value:0},span:{value:span},tint:{value:tint},floorZ:{value:floorZ},
+      pixels:{value:900}},
     vertexShader:`
       attribute vec3 drift;
-      attribute float diameter;
-      uniform float age,span;
-      varying float strength;
+      attribute vec4 data4;
+      uniform float age,span,pixels,floorZ;
+      varying vec4 vState;
       void main(){
-        vec3 p=position+drift*(1.-exp(-4.*age))*.25;
-        p.z-=span*.09*age*age;
+        float t=max(0.,age-data4.x), f=t/data4.y, s=data4.z;
+        float mist=step(.01,data4.w);
+        float drag=mix(1.7,3.8,mist)+.35*sin(s);
+        vec3 p=position+drift*(1.-exp(-drag*t))/drag;
+        vec3 wind=vec3(.014+.013*sin(2.2*t+s),.013*cos(1.8*t+s),.008*sin(t*3.+s));
+        p+=span*t*(wind+vec3(0.,0.,mix(-.053,.009,mist)));
+        p.z=max(floorZ,p.z);
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-        gl_PointSize=diameter*(1.+age*1.6);
-        strength=(1.-smoothstep(.06,.68,age))*(.76-.045*diameter);
+        float scale=pixels*projectionMatrix[1][1]*.5/gl_Position.w;
+        float growth=mix(1.,.32+1.6*sqrt(f),mist);
+        gl_PointSize=clamp(data4.w*span*growth*scale,1.,225.);
+        float alpha=smoothstep(0.,.065,t)*(1.-smoothstep(.09,1.,f));
+        vState=vec4(t,s,mist,alpha);
       }`,
     fragmentShader:`
-      varying float strength;
+      uniform vec3 tint;
+      varying vec4 vState;
+      float hash(vec2 p){
+        vec3 q=fract(vec3(p.xyx)*.1031);
+        q+=dot(q,q.yzx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      float noise(vec2 p){
+        vec2 i=floor(p),u=fract(p);
+        u=u*u*(3.-2.*u);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),
+                   mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y);
+      }
       void main(){
-        float r=length(gl_PointCoord-.5);
-        gl_FragColor=vec4(1.,.79,.57,strength*(1.-smoothstep(.02,.5,r)));
+        if(vState.w<=0.) discard;
+        vec2 uv=gl_PointCoord-.5;
+        float s=vState.y,t=vState.x;
+        float a=.86*(1.-smoothstep(.1,.5,length(uv)));
+        float light=.72+.5*fract(s);
+        if(vState.z>.5){
+          float angle=s+.36*sin(s)*t;
+          vec2 p=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*uv;
+          vec2 q=p*4.+s+vec2(.24*t,.4*t);
+          q+=.78*vec2(noise(q+t*.3),noise(q+4.-t*.32));
+          float d=.53*noise(q)+.28*noise(q*2.15-t*.45)+.13*noise(q*4.4+t*.6)+.06*noise(q*9.);
+          a=.29*smoothstep(.19,.81,d)*(1.-smoothstep(.04,.5,length(uv)));
+          light=.55+.65*d;
+        }
+        gl_FragColor=vec4(tint*light,a*vState.w);
+        #include <colorspace_fragment>
       }`
   });
   const cloud=new T.Points(g,m);
+  cloud.onBeforeRender=r=>{m.uniforms.pixels.value=r.domElement.height;};
   cloud.frustumCulled=false;
   scene.add(cloud);
   return cloud;
@@ -769,18 +844,21 @@ function settle(oldBox, lastBox, geometry) {
   const blend = new Float32Array(attr.count);
   const weights = new Float32Array(attr.count);
   const shift = new Float32Array(source.length);
-  const rim = [];
+
   for(let i=0;i<source.length;i+=3) {
     const f = (source[i+axis]-lo)/extent;
     const w = side>0 ? f : 1-f;
     weights[i/3] = w;
     blend[i/3] = (source[i+cross]-base)/width;
-    if (w>.94) rim.push(i);
+
     for(let k=0;k<3;k++) {
       const [a,b,start,length] = travel[k];
       shift[i+k] = a+(b-a)*(source[i+k]-start)/(length||1);
     }
   }
+  const emit=($("dust").checked || $("chips").checked) && impactEmitter(source,weights,span);
+  const energy=Math.min(1,.22+speed*.52+Math.abs(delta)/span*1.6);
+  const tint=new T.Color($("color").value);
   let dust, debris, pieces = [], frame, start, last = 0, restored = false;
   function restore() {
     if (restored) return;
@@ -806,21 +884,29 @@ function settle(oldBox, lastBox, geometry) {
     draw();
   }
   function scatter() {
-    const count = Math.min(26, 4+Math.round(amp/span*1800));
-    debris = new T.InstancedMesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial(),count);
-    debris.frustumCulled = false;
-    for(let j=0;j<count;j++) {
-      const i = rim[Math.floor(Math.random()*rim.length)];
-      const chip = new T.Object3D();
-      chip.position.fromArray(source,i);
-      const r = span*(.0016+Math.random()*.0028);
-      chip.scale.set(r*1.6,r*.72,r);
-      const velocity = new V(Math.random()-.5,Math.random()-.5,.2+Math.random()*.45)
-        .multiplyScalar(span*(.38+.35*speed));
-      if(axis!==2) velocity.setComponent(axis,side*span*(.09+Math.random()*.22));
+    const count=Math.round(16+energy*30);
+    const shard=new T.OctahedronGeometry(1);
+    const verts=shard.attributes.position;
+    for(let i=0;i<verts.count;i++){
+      const x=verts.getX(i), y=verts.getY(i), z=verts.getZ(i);
+      verts.setXYZ(i,x+.32*y-.15*z,y+.2*x*x,z+.21*y*y);
+    }
+    shard.computeVertexNormals();
+    debris=new T.InstancedMesh(shard,new T.MeshStandardMaterial({roughness:.89}),count);
+    debris.frustumCulled=false;
+    for(let j=0;j<count;j++){
+      const {p,n}=emit();
+      const chip=new T.Object3D(), rand=Math.random;
+      const r=span*(.0018+.0044*rand()**2);
+      const shape=new V(.9+rand()*1.25,.4+rand()*.45,.22+rand()*.4);
+      chip.position.copy(p).addScaledVector(n,r);
       chip.rotation.set(j,2*j,3*j);
-      pieces.push({chip,velocity,r,spin:8+Math.random()*15});
-      debris.setColorAt(j,new T.Color(j%4 ? 0xf03c30 : 0xffdfb2));
+      const velocity=n.multiplyScalar(.14+rand()*.37)
+        .add(new V((rand()-.5)*.24,(rand()-.5)*.24,.08+rand()*.37))
+        .multiplyScalar(span*(.58+.58*energy));
+      pieces.push({chip,velocity,r,shape,spin:8+rand()*25,birth:rand()**2*.17,
+        life:1.35+rand()*1.55,bounce:.28+.25*rand()});
+      debris.setColorAt(j,tint.clone().multiplyScalar(.62+rand()*.6));
     }
     scene.add(debris);
   }
@@ -842,30 +928,37 @@ function settle(oldBox, lastBox, geometry) {
       }
       attr.needsUpdate = true;
     } else restore();
-    if (!dust && t<.32 && $("dust").checked && rim.length)
-      dust=puff(source,rim,span,speed);
+    if (!dust && t<.32 && $("dust").checked && emit)
+      dust=puff(emit,span,energy,tint,floorZ);
     if(dust) dust.material.uniforms.age.value=t;
-    if (!debris && t>=.045 && t<.32 && $("chips").checked && rim.length) scatter();
+    if (!debris && t>=.025 && t<.32 && $("chips").checked && emit) scatter();
     if (debris) {
-      const dt = Math.min(.035,t-last);
-      pieces.forEach(({chip,velocity,r,spin},j)=>{
-        velocity.z -= span*5.8*dt;
-        chip.position.addScaledVector(velocity,dt);
-        if (chip.position.z < floorZ+r) {
-          chip.position.z = floorZ+r;
-          velocity.z = Math.abs(velocity.z)*.26;
-          velocity.multiplyScalar(.77);
+      pieces.forEach((piece,j)=>{
+        const {chip,velocity,r,shape,life,birth,bounce}=piece;
+        const age=t-birth;
+        let left=Math.min(.25,age,t-last);
+        while(left>0) {
+          const dt=Math.min(1/120,left);
+          velocity.z-=span*3.35*dt;
+          chip.position.addScaledVector(velocity,dt);
+          if(chip.position.z<floorZ+r*.45){
+            chip.position.z=floorZ+r*.45;
+            velocity.z=Math.abs(velocity.z)*bounce;
+            velocity.x*=.8; velocity.y*=.8;
+            piece.spin*=.72;
+          }
+          chip.rotation.x+=piece.spin*dt;
+          chip.rotation.y+=piece.spin*.6*dt;
+          left-=dt;
         }
-        chip.rotation.x += spin*dt;
-        chip.rotation.y += spin*.6*dt;
-        chip.scale.set(1.6,.72,1).multiplyScalar(r*(1-minJerk((t-.57)/.28)));
+        chip.scale.copy(shape).multiplyScalar(age<0?0:r*(1-minJerk((age/life-.72)/.28)));
         chip.updateMatrix();
         debris.setMatrixAt(j,chip.matrix);
       });
       debris.instanceMatrix.needsUpdate = true;
     }
     last = t;
-    if (t >= (debris ? .85 : dust ? .68 : .58)) return finish();
+    if (t >= (dust ? 3.34 : debris ? 3.08 : .58)) return finish();
     draw();
     frame = requestAnimationFrame(step);
   }
