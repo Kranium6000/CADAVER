@@ -24,6 +24,7 @@ const fs=require("fs"), assert=require("node:assert/strict");
     await p.goto("http://127.0.0.1/");
     await p.waitForFunction("!!previousFull && !busy");
     await p.click("#demoRun");
+    await p.waitForTimeout(600); console.log(await p.evaluate(()=>[document.getElementById("connection").textContent,params.height,labRows.length]));
     await p.waitForFunction("!busy && params.height===50");
     await p.evaluate(()=>{
       pitch=.84; yaw=.45; zoom=1.1; draw();
