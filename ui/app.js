@@ -858,52 +858,145 @@ function puff(emit,span,energy,tint,floorZ) {
   return cloud;
 }
 let stopMotion, sliderGesture = false;
-function settle(oldBox, lastBox, geometry, rate=1, onComplete=null) {
+// STL has no part IDs. Group triangles sharing exact vertices. Integrate
+// oriented tetrahedra relative to a nearby point to avoid world-origin error.
+function solids(g){
+  const pos=g.attributes.position, parent=new Int32Array(pos.count/3), seen=new Map();
+  function find(i){
+    while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}
+    return i;
+  }
+  for(let i=0;i<parent.length;i++){
+    parent[i]=i;
+    for(let j=3*i;j<3*i+3;j++){
+      const key=pos.getX(j)+","+pos.getY(j)+","+pos.getZ(j);
+      if(seen.has(key))parent[find(i)]=find(seen.get(key));else seen.set(key,i);
+    }
+  }
+  const groups=new Map(), tri=new T.Triangle(), cross=new V(), center=new V();
+  for(let i=0;i<parent.length;i++){
+    const id=find(i);
+    tri.setFromAttributeAndIndices(pos,i*3,i*3+1,i*3+2);
+    const {a,b,c}=tri;
+    if(!groups.has(id))groups.set(id,{ids:[],box:new T.Box3(),ref:a.clone(),mass:0,com:new V()});
+    const p=groups.get(id);
+    p.ids.push(9*i);
+    p.box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+    a.sub(p.ref);b.sub(p.ref);c.sub(p.ref);
+    const v=a.dot(cross.crossVectors(b,c));
+    p.mass+=v;
+    p.com.addScaledVector(center.copy(a).add(b).add(c),v);
+  }
+  for(const p of groups.values()){
+    p.size=p.box.getSize(new V());
+    p.mid=p.box.getCenter(new V());
+    if(Math.abs(p.mass)>1e-10*p.size.length()**3)p.com.multiplyScalar(.25/p.mass).add(p.ref);
+    else p.com.copy(p.mid);
+    if(!p.box.containsPoint(p.com))p.com.copy(p.mid);
+  }
+  return [...groups.values()];
+}
+function motionPlan(before,after,speed){
+  if(Math.max(before.attributes.position.count,after.attributes.position.count)>300000)return [];
+  const old=solids(before), parts=solids(after);
+  if(old.length*parts.length>65536)return [];
+  const pairs=[];
+  for(const a of old)for(const b of parts){
+    const scale=Math.max(1e-8,a.size.length()+b.size.length());
+    const score=(a.mid.distanceTo(b.mid)+.65*a.size.distanceTo(b.size))/scale;
+    pairs.push({a,b,score});
+  }
+  // Match unchanged parts first, even if the STL writer reordered them.
+  const plan=[],used=new Set();
+  for(const {a,b} of pairs.sort((x,y)=>x.score-y.score)){
+    if(used.has(a)||used.has(b))continue;
+    used.add(a);used.add(b);
+    const delta=b.com.clone().sub(a.com), stretch=b.size.clone().sub(a.size);
+    const span=b.size.length(), travel=delta.length()+stretch.length()*.5;
+    if(travel<span*.0005||!span)continue;
+    const gain=new V();
+    for(let k=0;k<3;k++)gain.setComponent(k,stretch.getComponent(k)/(a.size.getComponent(k)||1));
+    // Terminal velocity of the quadratic approach, in model mm/s.
+    const duration=(175-62*speed)/1000;
+    const velocity=delta.clone().multiplyScalar(2/duration);
+    const strain=stretch.clone().multiplyScalar(2/duration);
+    plan.push({a,b,delta,gain,velocity,strain,travel,span});
+  }
+  return plan;
+}
+function approach(plan,src,out,u){
+  for(const {a,delta,gain} of plan){
+    const {x,y,z}=a.com;
+    for(const j of a.ids)for(let i=j;i<j+9;i+=3){
+      out[i]=src[i]+u*(delta.x+(src[i]-x)*gain.x);
+      out[i+1]=src[i+1]+u*(delta.y+(src[i+1]-y)*gain.y);
+      out[i+2]=src[i+2]+u*(delta.z+(src[i+2]-z)*gain.z);
+    }
+  }
+}
+function recoil(plan,source,speed,floorZ=-Infinity){
+  const weights=new Float32Array(source.length/3);
+  const local=new Float32Array(source.length);
+  for(const part of plan){
+    const {b,span,velocity,strain}=part;
+    const peak=velocity.length()+strain.length()*.5||1;
+    const impulse=Math.min(.012*peak,.035*span)*fx.force/100;
+
+    const dir=velocity.clone().normalize();
+    const support=b.mid.clone();
+    support.z=b.box.min.z;
+    const lever=support.sub(b.com).multiplyScalar(1/span);
+    // A centred stretch excites no rigid rotation. Off-centre impulses
+    // excite the coupled mode about the component's own centre of mass.
+    part.spin=lever.cross(dir).multiplyScalar(impulse*3/span);
+    part.spring=impact(speed);
+    const v=new V(), r=new V();
+    for(const j of b.ids)for(let i=j;i<j+9;i+=3){
+      r.fromArray(source,i).sub(b.com);
+      v.set(r.x/(b.size.x||1),r.y/(b.size.y||1),r.z/(b.size.z||1)).multiply(strain).add(velocity);
+      weights[i/3]=Math.min(1,v.length()/peak);
+      v.multiplyScalar(impulse/peak).toArray(local,i);
+    }
+  }
+  return {weights,apply(out,t){
+    const r=new V(),v=new V(),rot=new V();
+    for(const {b,spin,spring} of plan){
+      const [a,c]=spring(t), fade=1-minJerk((t-.43)/.15);
+      const turn=(c-a)*fade;
+      for(const j of b.ids)for(let i=j;i<j+9;i+=3){
+        r.fromArray(source,i).sub(b.com);
+        rot.crossVectors(spin,r).multiplyScalar(turn);
+        v.fromArray(local,i).multiplyScalar((.78*a+.22*c)*fade).add(rot);
+        out[i]=source[i]+v.x;out[i+1]=source[i+1]+v.y;
+        out[i+2]=Math.max(floorZ,source[i+2]+v.z);
+      }
+    }
+  }};
+}
+function settle(oldBox, lastBox, geometry, rate=1, onComplete=null, plan=null) {
   if (still.matches || measuring || $("axis").selectedIndex || $("over").checked ||
       (!$("flex").checked && !$("chips").checked && !$("dust").checked)) return;
   const end = geometry.boundingBox;
   const span = end.getSize(new V()).length();
   const attr = geometry.attributes.position;
   if (!span || attr.count > 300000) return;
-  let axis = 0, side = 0, delta = 0;
-  for (let k=0;k<3;k++) for (const sign of [-1,1]) {
-    const edge = sign > 0 ? "max" : "min";
-    const change = end[edge].getComponent(k) - oldBox[edge].getComponent(k);
-    if (Math.abs(change) > Math.abs(delta)) {
-      axis = k; side = sign; delta = change;
+  const speed=releaseSpeed,source=attr.array.slice(),floorZ=end.min.z;
+  if(!plan){
+    // Effects preview simulates the same relative resize on each solid.
+    const prev=geometry.clone(), pos=prev.attributes.position;
+    for(const p of solids(geometry))for(const j of p.ids)for(let i=j;i<j+9;i+=3){
+      for(let k=0;k<3;k++){
+        const d=end.max.getComponent(k)-end.min.getComponent(k)||1;
+        const f=(source[i+k]-p.box.min.getComponent(k))/(p.size.getComponent(k)||1);
+        pos.array[i+k]+=((1-f)*(oldBox.min.getComponent(k)-end.min.getComponent(k))+f*(oldBox.max.getComponent(k)-end.max.getComponent(k)))*p.size.getComponent(k)/d;
+      }
     }
+    plan=motionPlan(prev,geometry,speed);
+    prev.dispose();
   }
-  if (Math.abs(delta) < span*0.0005) return;
-  const extent = end.getSize(new V()).getComponent(axis);
-  if (extent < 0.001) return;
-  const lo = end.min.getComponent(axis), floorZ = end.min.z;
-  const speed = releaseSpeed;
-  const spring = impact(speed);
-  const amp = fx.force/100*Math.min(Math.abs(delta)*.22,span*.033,extent*.102)*(.52+.48*speed);
-  const cross = axis===0 ? 1 : 0;
-  const base = end.min.getComponent(cross);
-  const width = end.max.getComponent(cross)-base || 1;
-  const source = attr.array.slice(), bend = (axis+1)%2;
-  const travel = [0,1,2].map(k => {
-    const a = end.min.getComponent(k), width = end.max.getComponent(k)-a;
-    const clamp = x => Math.max(-width*.35,Math.min(width*.35,x));
-    return [clamp(lastBox.min.getComponent(k)-a),clamp(lastBox.max.getComponent(k)-end.max.getComponent(k)),a,width];
-  });
-  const blend = new Float32Array(attr.count);
-  const weights = new Float32Array(attr.count);
-  const shift = new Float32Array(source.length);
-
-  for(let i=0;i<source.length;i+=3) {
-    const f = (source[i+axis]-lo)/extent;
-    const w = side>0 ? f : 1-f;
-    weights[i/3] = w;
-    blend[i/3] = (source[i+cross]-base)/width;
-
-    for(let k=0;k<3;k++) {
-      const [a,b,start,length] = travel[k];
-      shift[i+k] = a+(b-a)*(source[i+k]-start)/(length||1);
-    }
-  }
+  if(!plan.length){onComplete?.();return;}
+  const motion=recoil(plan,source,speed,end.min.z),weights=motion.weights;
+  const delta=Math.max(...plan.map(p=>p.travel));
   const emit=($("dust").checked || $("chips").checked) && impactEmitter(source,weights,span);
   const life=fx.life;
   const energy=Math.min(1,.22+speed*.52+Math.abs(delta)/span*1.6);
@@ -964,17 +1057,7 @@ function settle(oldBox, lastBox, geometry, rate=1, onComplete=null) {
     const t = (now-start)*rate/1000;
     if (still.matches) return finish();
     if (!restored && $("flex").checked && t<.58) {
-      const [a,b] = spring(t);
-      const pull = (1+34*t)*Math.exp(-34*t);
-      const bow = (b-a)*.52;
-      for(let i=0;i<source.length;i+=3) {
-        const w = weights[i/3];
-        const kick = a+(b-a)*blend[i/3];
-        for(let k=0;k<3;k++) attr.array[i+k] = source[i+k]+shift[i+k]*pull;
-        attr.array[i+axis] += Math.sign(delta)*amp*kick*w;
-        attr.array[i+bend] += Math.sign(delta)*amp*bow*w*(2.5-2*w);
-        attr.array[i+2] = Math.max(floorZ,attr.array[i+2]);
-      }
+      motion.apply(attr.array,t);
       attr.needsUpdate = true;
     } else restore();
     if (!dust && (fx.grains || fx.density) && t<.32 && $("dust").checked && emit)
@@ -1066,11 +1149,11 @@ function showBaseline(goal) {
 // renders: even a tessellation change can reorder the entire triangle soup.
 function launch(origin, targetMesh) {
   const from = origin.geometry.boundingBox, to = targetMesh.geometry.boundingBox;
-  const size0 = from.getSize(new V()), size1 = to.getSize(new V());
-  const distance = Math.max(from.min.distanceTo(to.min),from.max.distanceTo(to.max));
-  const travel = distance > size1.length()*.001 && Math.min(...size0.toArray())>0;
-  const duration = travel ? 175-62*releaseSpeed : 165;
-  const ratio = travel ? size1.divide(size0) : new V(1,1,1);
+  const plan=motionPlan(origin.geometry,targetMesh.geometry,releaseSpeed);
+  const travel=plan.length>0;
+  const duration=travel?175-62*releaseSpeed:165;
+  const pos=origin.geometry.attributes.position, original=travel?pos.array.slice():null;
+  origin.frustumCulled=false;
   const oldMat = origin.material, newMat = targetMesh.material;
   const opacity = newMat.opacity, transparent = newMat.transparent;
   let frame, start;
@@ -1098,9 +1181,8 @@ function launch(origin, targetMesh) {
     const u = t*t;
     const fade = minJerk(travel ? (t-.70)/.30 : t);
     if (travel) {
-      origin.scale.setScalar(1).lerp(ratio,u);
-      origin.position.copy(from.min).lerp(to.min,u)
-        .sub(from.min.clone().multiply(origin.scale));
+      approach(plan,original,pos.array,u);
+      pos.needsUpdate=true;
     }
     oldMat.transparent = transparent || fade>0;
     oldMat.opacity = opacity*(1-fade);
@@ -1112,7 +1194,7 @@ function launch(origin, targetMesh) {
     }
     if (t===1) {
       finish();
-      if (travel) settle(from,to,targetMesh.geometry);
+      if (travel) settle(from,to,targetMesh.geometry,1,null,plan);
       return;
     }
     draw();
@@ -1218,7 +1300,7 @@ function display(buff, reset, added = null, draft = false) {
   style();
   if (origin) launch(origin,mesh);
   if (!draft || reset) {
-    if (!origin && animate && !$("flex").checked) settle(previousFull.boundingBox,box,g);
+    if (!origin && animate && !$("flex").checked) settle(previousFull.boundingBox,box,g,1,null,motionPlan(previousFull,g,releaseSpeed));
     sliderGesture = false;
     if (!origin) previousFull?.dispose();
     previousFull = draft || added !== null ? null : g;
