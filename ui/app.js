@@ -2145,7 +2145,7 @@ function resetPhotos(){
   pairUntil=0;
   attached.clear();seenPhotos.clear();
   $("photos").replaceChildren();
-  $("pairBox").close();$("editBox").close();
+  $("pairBox").close();$("editBox").close();$("videoReview").close();
   refreshPhotos().catch(e=>msg(e.message));
 }
 async function refreshPhotos(){
@@ -2162,6 +2162,12 @@ async function refreshPhotos(){
       $("pairBox").close();
       const cell=add($("photos"),"div","");
       cell.style.cssText="display:flex;align-items:center;gap:3px";
+      if(photo.frames){
+        const video=add(cell,"button","▶ "+photo.frames.length+" frames");
+        video.style.whiteSpace="nowrap";
+        video.onclick=()=>reviewVideo(id,photo);
+        continue;
+      }
       const box=add(cell,"input","");
       box.type="checkbox"; box.id=id;box.title="Attach to next message";
       box.style.cssText="width:16px;height:16px;accent-color:#ed5446";
@@ -2208,3 +2214,69 @@ window.addEventListener("message",async e=>{
   try{await api("lab-save-photo",e.data);$("editBox").close();await refreshPhotos();}
   catch(err){msg(err.message);}
 });
+
+let videoSession=0;
+async function reviewVideo(id,data){
+ const epoch=++videoSession,dialog=$("videoReview"),status=$("speechStatus"),text=$("speechText"),brief=$("briefText");
+ const live=()=>epoch===videoSession&&dialog.open;
+ const projectEpoch=photoEpoch;
+ const stored=await api("lab-review",{id});
+ if(epoch!==videoSession||projectEpoch!==photoEpoch)return;
+ for(const c of [text,brief,$("videoFrames"),$("speechRetry"),$("draftBrief"),$("useBrief")])c.inert=false;
+ const selected=new Set(stored.frames??data.frames.map((_,i)=>i).filter(i=>i%Math.ceil(data.frames.length/20)===0));
+ let saving=Promise.resolve();
+ function save(){
+   const data={text:text.value,brief:brief.value,frames:[...selected]};
+   saving=saving.then(()=>projectEpoch===photoEpoch&&api("lab-review",{id,data})).catch(e=>status.textContent=e.message);
+ }
+ text.value=stored.text||"";brief.value=stored.brief||"";
+ text.oninput=brief.oninput=save;
+ const preview=i=>$("videoStill").src=data.frames[i].image;
+ const buttons=$("videoFrames");buttons.replaceChildren();
+ function update(){
+   status.textContent=selected.size+" / 24 frames selected";
+   $("draftBrief").disabled=selected.size>24;
+ }
+ data.frames.forEach((f,i)=>{
+  const b=add(buttons,"button","");add(b,"img","").src=f.thumb;add(b,"span",f.time.toFixed(1)+" s");
+  b.setAttribute("aria-pressed",selected.has(i));
+  b.onmouseenter=b.onfocus=()=>preview(i);
+  b.onclick=()=>{
+   preview(i);if(selected.has(i))selected.delete(i);else selected.add(i);
+   b.setAttribute("aria-pressed",selected.has(i));update();save();
+  };
+ });
+ text.onclick=()=>{
+  const match=text.value.slice(0,text.selectionStart).split("\n").pop().match(/\[([\d.]+)s\]/);
+  if(!match)return;
+  const t=+match[1];
+  const i=data.frames.reduce((best,f,i)=>Math.abs(f.time-t)<Math.abs(data.frames[best].time-t)?i:best,0);
+  preview(i);buttons.children[i].scrollIntoView({block:"nearest",inline:"center"});
+ };
+ $("exitVideo").onclick=()=>dialog.close();
+ $("useBrief").onclick=()=>{
+  if(!brief.value.trim())return;
+  const msg=$("promptText"),next=[msg.value,brief.value].filter(Boolean).join("\n");
+  if(next.length>msg.maxLength){status.textContent="Shorten the instructions first.";return;}
+  msg.value=next;dialog.close();msg.focus();
+ };
+ async function run(local){
+  if(!local&&!text.value.trim()){status.textContent="Add a transcript first.";return;}
+  if(local&&text.value&&!confirm("Replace your edited transcript?"))return;
+  const controls=[text,brief,buttons,$("speechRetry"),$("draftBrief"),$("useBrief")];
+  controls.forEach(c=>c.inert=true);
+  status.textContent=local?"Transcribing Swedish locally…":"Drafting instructions in Codex…";
+  try{
+   const result=local?await api("lab-speech",{id}):await api("lab-brief",{id,transcript:text.value,frames:[...selected].sort((a,b)=>a-b)});
+   if(!live())return;
+   if(local)text.value=result.text;else brief.value=result.note;
+   save();update();
+   if(local&&!text.value)status.textContent="No speech found. Enter the measurements manually.";
+   if(!local)brief.focus();
+  }catch(e){if(live())status.textContent=e.message;}
+  finally{if(epoch===videoSession)controls.forEach(c=>c.inert=false);}
+ }
+ $("speechRetry").onclick=()=>run(true);$("draftBrief").onclick=()=>run(false);
+ preview(0);update();dialog.showModal();
+ if(!text.value)run(true);
+}
