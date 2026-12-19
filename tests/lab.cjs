@@ -53,5 +53,22 @@ const fs=require("fs"), assert=require("node:assert/strict");
     await p.waitForFunction("!busy && labRows.length===1");
     assert.equal(await p.locator("#revisions button").count(),2);
   await require("./capture.cjs")(browser,await p.locator("#view").screenshot());
+    await p.evaluate(()=>{
+      zoom=18;yaw=.32;pitch=.47;draw();
+      const p=fibres.geometry.attributes.position;
+      let best=Infinity;
+      for(let i=0;i<p.count;i+=66){
+        const point=new V().fromBufferAttribute(p,i);
+        const score=point.distanceTo(new V(15,-39,30));
+        if(score<best){best=score;target.copy(point);}
+      }
+      draw();
+      if(!Number.isFinite(best))throw Error("Missing frizz");
+    });
+    await p.locator("#view").screenshot({path:"Frizz.png"});
+    await p.evaluate(()=>{
+      $("color").value="#8fbccc";$("finish").selectedIndex=2;style();
+      if(!fibres.material.color.equals(mesh.material.color)||fibres.material.metalness!==mesh.material.metalness||fibres.material.roughness!==mesh.material.roughness)throw Error("Frizz material mismatch");
+    });
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
