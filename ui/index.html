@@ -331,6 +331,33 @@
     #install,#updates.available {border-color:var(--hot);color:#ffc7b6}
     #dismissUpdate {float:right}
     [hidden] {display:none!important}
+main {grid-template-columns: minmax(295px,23vw) 1fr minmax(278px,22vw)}
+#chat {min-width:0;display:flex;flex-direction:column;gap:12px;padding:18px;background:#1a1a1c;border-right:1px solid #393939;overflow:auto;z-index:4}
+#chat h2 {margin:0;overflow-wrap:anywhere}
+#chat button{font-size:13px;padding:7px 10px}
+#chat .labTop{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#chat .labTop span{font: bold 11px monospace;letter-spacing:1.6px;color:#ff7063}
+#connection,#chat small {font-size:12px;color:#bcb6af;line-height:1.45}
+#revisions {display:flex;gap:6px;overflow:auto;flex-shrink:0;padding-bottom:4px}
+#revisions button{white-space:nowrap}
+#revisions .selected,#pickPoint.active {border-color:#ff5043;background:#39211f}
+#messages {flex:1;min-height:110px;overflow:auto;line-height:1.55;border-top:1px solid #38383c;overflow-wrap:anywhere;white-space:pre-wrap}
+#messages b {display:block;font: bold 11px monospace;letter-spacing:1px;margin:18px 0 6px;color:#f28271}
+#messages p {margin:0 0 14px}
+#messages .human{background:#28282c;border-radius:8px;padding:10px 12px}
+#composer{padding:10px;background:#232326;border:1px solid #49484b;border-radius:10px}
+#composer textarea{background:transparent;display:block;width:100%;height:78px;font:14px/1.5 "Segoe UI",sans-serif;border:none;resize:vertical;padding:10px 1px}
+#composer small{display:block;margin:4px 0 10px}
+#submitTurn {background:#fc4034;color:#150a09;font-weight:700}
+#mark{position:absolute;background:#fd4033;border:2px solid #fff3da;border-radius:50%;padding:3px 7px;transform:translate(-50%,-50%);pointer-events:none;z-index:2;color:#fff;font-weight:bold}
+body.compact main{grid-template-columns:1fr minmax(320px,26vw)}
+body.compact #chat{grid-column:2;grid-row:1;border-left:1px solid #393939}
+body.compact #view{grid-column:1;grid-row:1}
+body.compact aside{display:none}
+body.noChat main{grid-template-columns:1fr minmax(292px,24vw)}
+body.noChat #chat{display:none}
+body.noChat aside{display:block}
+@media(max-width:1100px){body:not(.noChat) main{grid-template-columns:1fr 310px}body:not(.noChat) aside{display:none}#chat{grid-column:2;grid-row:1}#view{grid-column:1;grid-row:1}#layout{display:none}}
   </style>
   <header>
     <div class="portrait"><img src="/portrait.png" alt="" /></div>
@@ -350,7 +377,7 @@
       Tools</button
     ><button id="edit" data-icon="M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18">
       Code</button
-    ><button id="updates" hidden>Updates</button
+    ><button id="chatToggle">Project</button><button id="updates" hidden>Updates</button
     ><button id="export" data-icon="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6">
       Export STL
     </button>
@@ -365,8 +392,22 @@
     <p id="updateStatus" role="status"></p><p id="notes"></p>
     <button id="install" hidden>Update &amp; Restart</button>
   </dialog>
-  <main>
-    <div id="view">
+  <main><section id="chat">
+  <div class="labTop"><span>CADAVER &nbsp; / &nbsp; LAB</span><button id="layout">Compact</button></div>
+  <h2 id="projectName">Project</h2>
+  <div class="labTop"><button id="login">Sign in with ChatGPT</button><button id="verify">Check</button></div>
+  <div id="connection">Local project</div>
+  <div id="revisions"></div>
+  <div id="messages"></div>
+  <div id="composer">
+    <button id="pickPoint">＋ Pick a point</button>
+    <textarea id="promptText" placeholder="What should change?" maxlength="5000"></textarea>
+    <small>Send shares this message, SCAD source, parameters and selected point with Codex.</small>
+    <div class="labTop"><button id="demoRun">Try offline</button><button id="submitTurn">Send ↗</button></div>
+  </div>
+</section>
+
+    <div id="view"><div id="mark" hidden>1</div>
       <canvas id="scene"></canvas><canvas id="changeInk" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0"></canvas
       ><canvas id="cube" title="Click a face to align"></canvas>
       <nav>
