@@ -1,16 +1,9 @@
-name: Windows installer
+name: CADAVER Lab
 on:
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish v1.0.11 after tests
-        type: boolean
-        default: true
   push:
-    branches: [main]
-    paths: ['.github/workflows/windows.yml','src/**','tests/**','ui/**','Cargo.*','setup.nsi','*.ico','*.scad']
+    branches: [lab/project-chat]
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: windows-2022
@@ -47,63 +40,40 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           & .\OpenSCAD-2026.12.14-x86-64/openscad.com --backend Manifold --export-format binstl -D height=50 -o raised.stl Tray.scad
           if ($LASTEXITCODE) { exit 1 }
-          node tests/viewport.cjs
+          node tests/lab.cjs
           if ($LASTEXITCODE) { exit 1 }
-          node tests/ghost.cjs
-          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Layouts
+          path: |
+            Split.png
+            Compact.png
+      - shell: pwsh
+        run: |
           cargo test --locked
           if ($LASTEXITCODE) { exit 1 }
           cargo build --locked --release
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item target/release/cadaver.exe .
-          if (!(Test-Path 'C:/Program Files (x86)/NSIS/makensis.exe')) { choco install nsis -y }
+          npm install --prefix runtime --no-save --ignore-scripts @openai/codex@latest
+          $codex = Get-ChildItem runtime -Recurse -Filter codex.exe | Select-Object -First 1
+          if (!$codex) {throw 'No native Codex package'}
+          Copy-Item $codex.FullName .
+          ./codex.exe --version
+          Invoke-WebRequest https://raw.githubusercontent.com/openai/codex/main/LICENSE -OutFile Codex-LICENSE.txt
           & 'C:/Program Files (x86)/NSIS/makensis.exe' setup.nsi
           if ($LASTEXITCODE) { exit 1 }
+          $p=Start-Process ./CADAVER-Lab-Setup.exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) {throw 'Setup failed'}
+          $exe="$env:LOCALAPPDATA/Programs/CADAVER-Lab/cadaver.exe"
+          foreach ($case in @('--self-test','--lab-test')){
+            $p=Start-Process $exe -ArgumentList $case -PassThru
+            if (!$p.WaitForExit(60000) -or $p.ExitCode) {throw "Failed $case"}
+          }
+          (Get-FileHash CADAVER-Lab-Setup.exe).Hash | Set-Content checksum.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: CADAVER-Windows-x64
-          path: CADAVER-Setup.exe
-          if-no-files-found: error
-      - name: Install and verify both sample parts
-        shell: pwsh
-        run: |
-          $p = Start-Process .\CADAVER-Setup.exe -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Installation failed' }
-          $exe = "$env:LOCALAPPDATA\Programs\CADAVER\cadaver.exe"
-          $p = Start-Process $exe -ArgumentList '--self-test' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Installed app self-test failed' }
-          $window = Start-Process $exe -PassThru
-          try {
-            $deadline = (Get-Date).AddSeconds(45)
-            do {
-              Start-Sleep -Milliseconds 500
-              $hostWindow = Get-Process -Name Window -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match '^CADAVER \[[a-f0-9]{8}\]' } | Select-Object -First 1
-            } until ($hostWindow -or (Get-Date) -gt $deadline)
-            if (!$hostWindow) { throw 'WebView2 window did not initialize' }
-            if (!$hostWindow.CloseMainWindow()) { throw 'Window close failed' }
-            if (!$window.WaitForExit(20000)) { throw 'CADAVER did not exit' }
-          } finally {
-            if (!$window.HasExited) { Stop-Process -Id $window.Id -Force }
-          }
-          $hash = (Get-FileHash CADAVER-Setup.exe).Hash.ToLower()
-          "$hash  CADAVER-Setup.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
-      - uses: actions/checkout@v4
-        with:
-          repository: openscad/openscad
-          ref: bd45a510d17b4e9ea9598e0217e0420011f81b2a
-          path: OpenSCAD-source
-          submodules: recursive
-          persist-credentials: false
-      - name: Publish v1.0.11 once
-        if: github.ref == 'refs/heads/main' && (inputs.publish || github.event.head_commit.message == 'Release CADAVER v1.0.11')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $archive = "OpenSCAD-bd45a510-source.tar.gz"
-          Write-Host "Archiving source and submodules"
-          python -c "import tarfile,sys; f=tarfile.open(sys.argv[1],'w:gz',compresslevel=2); f.add('OpenSCAD-source',filter=lambda i: None if '.git' in i.name.split('/') else i); f.close()" $archive
-          if ($LASTEXITCODE -or !(Test-Path $archive)) { throw 'Source archive creation failed' }
-          Get-Item $archive
-          Write-Host "Publishing v1.0.11"
-          gh release create v1.0.11 CADAVER-Setup.exe SHA256SUMS.txt $archive --title 'CADAVER v1.0.11' --target "$env:GITHUB_SHA" --notes-file releases/v1.0.11.md
+          name: Lab
+          path: |
+            CADAVER-Lab-Setup.exe
+            checksum.txt

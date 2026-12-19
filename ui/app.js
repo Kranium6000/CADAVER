@@ -282,6 +282,7 @@ function draw() {
   grid.visible = floor.visible;
   hideInk();
   detailLayer();
+  updateMark();
   renderer.render(scene, camera);
   cr.render(cs, cc);
 }
@@ -1705,6 +1706,7 @@ async function load(route) {
   baseline = state?.baseline;
   cameraAfterUpdate = state?.camera;
   controls(state?.params, state?.parts);
+  await startLab();
 }
 async function fileAction(action) {
   cancelTests();
@@ -1777,7 +1779,7 @@ $("slicer").onclick = (e) =>
     await api("slicer", { change: e.shiftKey });
     msg("Sent to slicer");
   });
-const bridge = window.chrome?.webview, panel = $("updatePanel");
+const bridge = null, panel = $("updatePanel");
 let updating=false, cameraAfterUpdate;
 if(bridge) {
   $("updates").hidden=false;
@@ -1900,5 +1902,125 @@ $("fxLoop").onchange=()=> $("fxLoop").checked ? testImpact() : cancelTests();
 $("fxPlay").onclick=testImpact;
 $("fxReset").onclick=()=>{cancelTests();initEffects();storeEffects();draw();};
 $("fxPanel").ontoggle=()=>{if(!$("fxPanel").open) cancelTests();};
+
+let labRows=[], originalSource="", selectedRev=0, pickMode=false, anchor=null, pendingTurn=false;
+function updateMark(){
+  if(!anchor || !camera || document.body.classList.contains("noChat")) { $("mark").hidden=true;return; }
+  camera.updateMatrixWorld();
+  const p=new V(...anchor).project(camera);
+  $("mark").hidden=Math.abs(p.z)>1;
+  $("mark").style.left=(1+p.x)*canvas.clientWidth/2+"px";
+  $("mark").style.top=(1-p.y)*canvas.clientHeight/2+"px";
+}
+function resetMark(){
+  anchor=null; pickMode=false;
+  $("pickPoint").classList.remove("active");
+  $("pickPoint").textContent="＋ Pick a point";
+  $("mark").hidden=true;
+}
+$("pickPoint").onclick=()=>{
+  if(pickMode || anchor) return resetMark();
+  stopMotion?.();
+  pickMode=true;
+  $("pickPoint").classList.add("active");
+  $("pickPoint").textContent="Click a surface · Cancel";
+};
+canvas.addEventListener("pointerdown",e=>{
+  if(!pickMode || e.button!==0) return;
+  e.stopImmediatePropagation();
+  if(!mesh?.visible || busy || difference || $("axis").selectedIndex) return msg("Select a finished solid with Section and Diff off.");
+  const point=hit(e,mesh,camera)?.point;
+  if(!point) return;
+  anchor=point.toArray().map(n=>+n.toFixed(2));
+  pickMode=false;
+  $("pickPoint").textContent="① "+anchor.join(" / ")+" mm  ×";
+  updateMark();
+},true);
+$("layout").onclick=()=>{
+  $("layout").textContent=document.body.classList.toggle("compact")?"Split":"Compact";
+};
+$("chatToggle").onclick=()=>{
+  document.body.classList.toggle("noChat");
+  if(document.body.classList.contains("noChat")) resetMark();
+};
+function populate(){
+  const revs=$("revisions"), feed=$("messages");
+  revs.replaceChildren(); feed.replaceChildren();
+  for(let i=0;i<=labRows.length;i++){
+    const button=add(revs,"button",i?"V"+i:"Original");
+    button.classList.toggle("selected",selectedRev===i);
+    button.onclick=()=>{if(!pendingTurn && !busy) activate(i);};
+    if(!i) continue;
+    const row=labRows[i-1];
+    add(feed,"b","YOU   /   "+(row.request.parent?"V"+row.request.parent:"ORIGINAL"));
+    add(feed,"p",row.request.message).className="human";
+    if(row.request.point) add(feed,"small","① "+row.request.point.join(" / ")+" mm");
+    add(feed,"b","CADAVER   /   V"+i);
+    add(feed,"p",row.note);
+  }
+  if(!labRows.length){
+    add(feed,"b","START A PROJECT");
+    add(feed,"p","Open a SCAD file and describe the next revision. Pick a point to include its coordinates.");
+    add(feed,"p","Try offline raises the sample tray to 50 mm without contacting Codex.");
+  }
+  feed.scrollTop=feed.scrollHeight;
+  revs.querySelector(".selected")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  $("demoRun").hidden=!project.code.includes("height = 30; // [12:1:110]") || project.name!=="Tray";
+}
+function activate(i){
+  selectedRev=i;
+  resetMark();
+  $("code").value=i?labRows[i-1].code:originalSource;
+  $("apply").onclick();
+  populate();
+}
+async function startLab(){
+  originalSource=project.code;
+  $("projectName").textContent=project.name;
+  $("promptText").value="";
+  resetMark();
+  selectedRev=0;
+  labRows=await api("lab-history");
+  populate();
+}
+async function account(login){
+  try{
+    if(login){
+      await api("lab-login");
+      $("connection").textContent="Finish sign-in in your browser, then click Check.";
+    }else{
+      const data=await api("lab-status");
+      $("connection").textContent=data.connected?"ChatGPT connected":"Not signed in";
+    }
+  }catch(e){ $("connection").textContent=e.message; }
+}
+$("login").onclick=()=>account(true);
+$("verify").onclick=()=>account(false);
+async function requestRevision(demo){
+  if(pendingTurn || busy || difference) return msg("Finish the current preview first.");
+  const message=demo?"Raise the tray to 50 mm.":$("promptText").value.trim();
+  if(!message) return $("promptText").focus();
+  if(!demo && $("code").value!==project.code) return msg("Apply or discard your code edits first.");
+  const request={message,code:project.code,params:snapshot(),point:anchor,parent:selectedRev};
+  pendingTurn=true;
+  const keys=["open","submitTurn","demoRun","apply","promptText"];
+  keys.forEach(id=>$(id).disabled=true);
+  $("connection").textContent=demo?"Preparing local example…":"Waiting for Codex…";
+  try{
+    const row=await api(demo?"lab-demo":"lab-send",request);
+    labRows.push(row);
+    if(!demo) $("promptText").value="";
+    if(JSON.stringify(request.params)===JSON.stringify(snapshot()) && $("code").value===project.code && !busy){
+      activate(labRows.length);
+      $("connection").textContent="V"+row.index+" saved locally";
+    } else {
+      populate();
+      $("connection").textContent="V"+row.index+" ready · Select to preview";
+    }
+  } catch(e){ $("connection").textContent=e.message; }
+  finally {pendingTurn=false;keys.forEach(id=>$(id).disabled=false);}
+}
+$("demoRun").onclick=()=>requestRevision(true);
+$("submitTurn").onclick=()=>requestRevision(false);
 
 load("init");

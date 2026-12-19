@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod lab;
 use serde_json::{json, Value};
 use std::{
     collections::hash_map::RandomState,
@@ -327,6 +328,18 @@ fn main() -> Result<()> {
             let _ = fs::remove_file(file);
         }
     }
+    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--lab-test")){
+        let sample=home().join("Tray.scad");
+        let code=fs::read_to_string(&sample)?;
+        let result=lab::run(sample.clone(),"lab-demo",json!({"code":code}))?;
+        let row:Value=serde_json::from_slice(&result)?;
+        assert!(row["code"].as_str().unwrap().contains("height = 50;"));
+        assert_eq!(fs::read_to_string(&sample)?,code);
+        assert!(lab::run(sample.clone(),"lab-history",Value::Null)?.len()>2);
+        let status=lab::run(sample,"lab-status",Value::Null)?;
+        assert_eq!(serde_json::from_slice::<Value>(&status)?["connected"],false);
+        return Ok(());
+    }
     let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let host = server.server_addr().to_string();
     let token = nonce();
@@ -458,6 +471,18 @@ fn main() -> Result<()> {
                 let _ = req.as_reader().take(16_777_216).read_to_end(&mut buf);
                 if route == "close" && windows.remove(&window) && windows.is_empty() {
                     closing = Some(Instant::now());
+                }
+                if route.starts_with("lab-") {
+                    let path=project.path.clone();
+                    std::thread::spawn(move || {
+                        let (status,bytes)=match lab::run(path,&route,serde_json::from_slice(&buf).unwrap_or_default()){
+                            Ok(data)=>(200,data),
+                            Err(e)=>(400,e.to_string().into_bytes())
+                        };
+                        let _=req.respond(Response::from_data(bytes).with_status_code(status)
+                            .with_header(Header::from_bytes("Cache-Control","no-store").unwrap()));
+                    });
+                    continue;
                 }
                 let result = if route == "ping" || route == "close" {
                     Ok(vec![])
