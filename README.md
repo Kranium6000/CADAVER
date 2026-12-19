@@ -1,4 +1,4 @@
-# CADAVER 1.0.9
+# CADAVER 1.0.10
 
 A private Windows x64 parametric model viewer. Rust runs OpenSCAD 2026.12.14 (Manifold) locally. Three.js draws its binary STL output in a Windows Forms WebView2 window with Edge fallback. Use Windows 10/11 with WebGL2 and Edge. No administrator access needed. Exit the window before upgrading. Closing the native window exits after any active operation. Closing the last fallback window requests shutdown after a two-second refresh grace period. A three-minute idle timeout covers lost close notifications.
 
@@ -54,3 +54,6 @@ For optional adaptive detail, follow Tray.scad. Under Hidden, add `draft_segment
 - Fine dust rises from the moving edge on impact. The existing falling fragments remain independently switchable.
 - Sparse curved hairs fade in above 1.55x zoom. Measurement, section, transparency, wireframe, overhangs and Diff hide them.
 - Use Tools to toggle Impact dust and Fine hairs on zoom. These effects are viewport only.
+- Impact dust and falling fragments inherit the selected surface color. Surface-area sampling spreads the burst over moving faces.
+- Fine grains drift through soft, animated clouds. Shards tumble and bounce on the build plane. Individual bursts fade over roughly one to three seconds.
+- New adjustments clear the effects immediately. The geometry and STL remain unaffected.

@@ -40,6 +40,8 @@ const {execFileSync}=require("node:child_process");
         window.requestAnimationFrame=f=>f.name==="step"?(window.tick=f,-1):raf(f);
         window.slider=document.querySelectorAll("#params input[type=range]")[index];
         document.getElementById("source").hidden=true;
+        if(index===0 && z===20) document.getElementById("color").value="#8fb5ca";
+        style();
         pitch=.55; yaw=.53; zoom=.95; target.z=z; draw();
         window.startGeometry=mesh.geometry;
         return +window.slider.value;
@@ -68,8 +70,9 @@ const {execFileSync}=require("node:child_process");
 
       await p.evaluate(ms=>{window.tick=null;window.timedEvent("change",ms);},steps*repeats*1000/30+5);
       await p.waitForFunction("!!window.tick && !busy");
-      for(let j=0;j<=34;j++){
+      for(let j=0;j<=(z===6?12:110);j++){
         await p.evaluate(t=>{if(stopMotion) window.tick(t)},1000+j*1000/30);
+        if(j===15 && z!==6 && !await p.evaluate(()=>scene.children.some(o=>o.isPoints) && !renderer.getContext().getError())) throw Error("Missing dust or WebGL error");
         await snap();
       }
       if(!await p.evaluate(()=>!stopMotion && !dragGhost && mesh.visible &&
