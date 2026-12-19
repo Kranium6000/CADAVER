@@ -170,6 +170,71 @@ let camera,
   points = [],
   line,
   measuring = false;
+// Pick roots by surface area, independent of tessellation density.
+let fibres;
+function makeFibres(g) {
+  const pos=g.attributes.position, tri=new T.Triangle(), cumulative=[];
+  let area=0, seed=19377;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  for(let i=0;i<pos.count;i+=3) {
+    tri.setFromAttributeAndIndices(pos,i,i+1,i+2);
+    area+=tri.getArea();
+    cumulative.push(area);
+  }
+  const lines=[], colors=[], span=g.boundingBox.getSize(new V()).length();
+  for(let j=0;j<68 && area>0;j++) {
+    const pick=rand()*area;
+    let lo=0,hi=cumulative.length-1;
+    while(lo<hi) {
+      const mid=(lo+hi)>>1;
+      if(cumulative[mid]<pick) lo=mid+1; else hi=mid;
+    }
+    const i=lo*3;
+    tri.setFromAttributeAndIndices(pos,i,i+1,i+2);
+    const n=tri.getNormal(new V());
+    if(n.z<-.6) continue;
+    const a=Math.sqrt(rand()), b=rand();
+    const root=tri.a.clone().multiplyScalar(1-a).addScaledVector(tri.b,a*(1-b)).addScaledVector(tri.c,a*b);
+    const tangent=new V(rand()-.5,rand()-.5,rand()-.5).cross(n).normalize();
+    const length=span*(.004+.011*rand());
+    const hue=new T.Color(rand()<.22?0xb33a28:0x30191a);
+    let last=root;
+    for(let k=1;k<=6;k++){
+      const u=k/6;
+      const tip=root.clone().addScaledVector(n,length*u*(1-.46*u))
+        .addScaledVector(tangent,length*u*u*.72);
+      tip.z-=length*u*u*.17;
+      lines.push(...last.toArray(),...tip.toArray());
+      for(const f of [u-1/6,u]) colors.push(hue.r,hue.g,hue.b,1-f*f);
+      last=tip;
+    }
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.Float32BufferAttribute(lines,3));
+  geo.setAttribute("color",new T.Float32BufferAttribute(colors,4));
+  return new T.LineSegments(geo,new T.LineBasicMaterial({transparent:true,vertexColors:true,depthWrite:false}));
+}
+function detailLayer() {
+  if(fibres && fibres.userData.owner!==mesh?.geometry) {
+    scene.remove(fibres);
+    fibres.geometry.dispose();
+    fibres.material.dispose();
+    fibres=null;
+  }
+  const visible=zoom>1.55 && mesh?.visible && !mesh.userData.diff && !measuring &&
+    !stopMotion && !dragGhost && $("hair").checked && !$("axis").selectedIndex &&
+    !$("wire").checked && !$("over").checked && !$("ghost").checked;
+  if(visible && !fibres) {
+    fibres=makeFibres(mesh.geometry);
+    fibres.userData.owner=mesh.geometry;
+    scene.add(fibres);
+  }
+  if(fibres) {
+    fibres.visible=!!visible;
+    fibres.material.opacity=.83*minJerk((zoom-1.55)/.85);
+  }
+}
+
 function draw() {
   const w = view.clientWidth,
     h = view.clientHeight;
@@ -216,6 +281,7 @@ function draw() {
   floor.visible = $("grid").checked && pitch > 0;
   grid.visible = floor.visible;
   hideInk();
+  detailLayer();
   renderer.render(scene, camera);
   cr.render(cs, cc);
 }
@@ -341,6 +407,7 @@ $("measure").onclick = () => {
   let start = !measuring;
   clearMeasure();
   measuring = start;
+  draw();
   if (start) $("distance").textContent = "Select first point";
 };
 function style() {
@@ -626,10 +693,51 @@ function impact(speed) {
     return [a,b];
   };
 }
+// Fine suspended grit with drag, a small upward impulse and a fading soft core.
+function puff(source,rim,span,speed) {
+  const count=82+Math.round(58*speed), vertices=[], drift=[], sizes=[];
+  for(let i=0;i<count;i++) {
+    const index=rim[Math.floor(Math.random()*rim.length)];
+    vertices.push(source[index],source[index+1],source[index+2]);
+    const v=(.18+.36*Math.random())*(.78+.5*speed)*span;
+    drift.push((Math.random()-.5)*v,(Math.random()-.5)*v,(.09+.52*Math.random())*v);
+    sizes.push(1.7+Math.random()**3*10);
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute("position",new T.Float32BufferAttribute(vertices,3));
+  g.setAttribute("drift",new T.Float32BufferAttribute(drift,3));
+  g.setAttribute("diameter",new T.Float32BufferAttribute(sizes,1));
+  const m=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    uniforms:{age:{value:0},span:{value:span}},
+    vertexShader:`
+      attribute vec3 drift;
+      attribute float diameter;
+      uniform float age,span;
+      varying float strength;
+      void main(){
+        vec3 p=position+drift*(1.-exp(-4.*age))*.25;
+        p.z-=span*.09*age*age;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+        gl_PointSize=diameter*(1.+age*1.6);
+        strength=(1.-smoothstep(.06,.68,age))*(.76-.045*diameter);
+      }`,
+    fragmentShader:`
+      varying float strength;
+      void main(){
+        float r=length(gl_PointCoord-.5);
+        gl_FragColor=vec4(1.,.79,.57,strength*(1.-smoothstep(.02,.5,r)));
+      }`
+  });
+  const cloud=new T.Points(g,m);
+  cloud.frustumCulled=false;
+  scene.add(cloud);
+  return cloud;
+}
 let stopMotion, sliderGesture = false;
 function settle(oldBox, lastBox, geometry) {
   if (still.matches || measuring || $("axis").selectedIndex || $("over").checked ||
-      (!$("flex").checked && !$("chips").checked)) return;
+      (!$("flex").checked && !$("chips").checked && !$("dust").checked)) return;
   const end = geometry.boundingBox;
   const span = end.getSize(new V()).length();
   const attr = geometry.attributes.position;
@@ -673,7 +781,7 @@ function settle(oldBox, lastBox, geometry) {
       shift[i+k] = a+(b-a)*(source[i+k]-start)/(length||1);
     }
   }
-  let debris, pieces = [], frame, start, last = 0, restored = false;
+  let dust, debris, pieces = [], frame, start, last = 0, restored = false;
   function restore() {
     if (restored) return;
     attr.array.set(source);
@@ -683,6 +791,11 @@ function settle(oldBox, lastBox, geometry) {
   function finish() {
     cancelAnimationFrame(frame);
     restore();
+    if (dust) {
+      scene.remove(dust);
+      dust.geometry.dispose();
+      dust.material.dispose();
+    }
     if (debris) {
       scene.remove(debris);
       debris.geometry.dispose();
@@ -729,6 +842,9 @@ function settle(oldBox, lastBox, geometry) {
       }
       attr.needsUpdate = true;
     } else restore();
+    if (!dust && t<.32 && $("dust").checked && rim.length)
+      dust=puff(source,rim,span,speed);
+    if(dust) dust.material.uniforms.age.value=t;
     if (!debris && t>=.045 && t<.32 && $("chips").checked && rim.length) scatter();
     if (debris) {
       const dt = Math.min(.035,t-last);
@@ -749,14 +865,14 @@ function settle(oldBox, lastBox, geometry) {
       debris.instanceMatrix.needsUpdate = true;
     }
     last = t;
-    if (t >= (debris ? .85 : .58)) return finish();
+    if (t >= (debris ? .85 : dust ? .68 : .58)) return finish();
     draw();
     frame = requestAnimationFrame(step);
   }
   stopMotion = finish;
   frame = requestAnimationFrame(step);
 }
-for (const id of ["flex","chips","measure","axis","over"])
+for (const id of ["flex","chips","dust","measure","axis","over"])
   $(id).addEventListener("click",()=>stopMotion?.());
 
 // Keep the full-detail surface fixed in model coordinates across draft frames.
@@ -764,8 +880,8 @@ let dragGhost;
 function clearBaseline() {
   if (!dragGhost) return;
   scene.remove(dragGhost);
+  dragGhost.children[0]?.geometry.dispose();
   dragGhost.children.forEach(line => {
-    line.geometry.dispose();
     line.material.dispose();
   });
   dragGhost.geometry.dispose();
@@ -783,11 +899,17 @@ function showBaseline(goal) {
   dragGhost.renderOrder = 4;
   // Suppress triangulation lines. Bound the temporary edge map on dense models.
   if (goal.attributes.position.count <= 75000) {
-    const outline = new T.LineSegments(new T.EdgesGeometry(goal, 24),
-      new T.LineBasicMaterial({color: tint, transparent: true, opacity: 0.47,
-        depthTest: false, depthWrite: false}));
-    outline.renderOrder = 5;
-    dragGhost.add(outline);
+    const edges = new T.EdgesGeometry(goal,24);
+    for(const [color,depthFunc,opacity] of [
+      [0xff9990,T.LessEqualDepth,.84], [0xb30711,T.GreaterDepth,.94]
+    ]) {
+      const line=new T.LineSegments(edges,new T.LineBasicMaterial({
+        color,transparent:true,opacity,depthFunc,depthWrite:false
+      }));
+      line.userData.alpha=opacity;
+      line.renderOrder=5;
+      dragGhost.add(line);
+    }
   } else {
     dragGhost.material.depthTest = false;
     dragGhost.material.opacity = 0.1;
@@ -840,7 +962,7 @@ function launch(origin, targetMesh) {
     newMat.opacity = opacity*fade;
     if (dragGhost) {
       dragGhost.material.opacity = .16*(1-fade);
-      for (const edge of dragGhost.children) edge.material.opacity=.52*(1-fade);
+      for (const edge of dragGhost.children) edge.material.opacity=edge.userData.alpha*(1-fade);
     }
     if (t===1) {
       finish();

@@ -32,6 +32,15 @@ const assert = require("node:assert/strict");
     });
     await page.waitForFunction("window.seenMotion && !stopMotion && !dragGhost && !busy");
     assert.equal(await page.evaluate("params.height"),50);
+    assert.ok(await page.evaluate(()=>{
+      zoom=3; draw();
+      const f=fibres;
+      if(!f?.visible || !f.geometry.attributes.position.count) return false;
+      zoom=1; draw();
+      if(f.visible) return false;
+      zoom=2.4; draw();
+      return f===fibres && f.visible && !renderer.getContext().getError();
+    }));
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e); process.exitCode=1;});
