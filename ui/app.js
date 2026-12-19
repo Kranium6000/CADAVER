@@ -1975,6 +1975,7 @@ function activate(i){
   populate();
 }
 async function startLab(){
+  resetPhotos();
   originalSource=project.code;
   $("projectName").textContent=project.name;
   $("promptText").value="";
@@ -2001,7 +2002,7 @@ async function requestRevision(demo){
   const message=demo?"Raise the tray to 50 mm.":$("promptText").value.trim();
   if(!message) return $("promptText").focus();
   if(!demo && $("code").value!==project.code.replace(/\r\n?/g,"\n")) return msg("Apply or discard your code edits first.");
-  const request={message,code:project.code,params:snapshot(),point:anchor,parent:selectedRev};
+  const request={photos:demo?[]:[...attached],message,code:project.code,params:snapshot(),point:anchor,parent:selectedRev};
   pendingTurn=true;
   const keys=["open","submitTurn","demoRun","apply","promptText"];
   keys.forEach(id=>$(id).disabled=true);
@@ -2009,6 +2010,7 @@ async function requestRevision(demo){
   try{
     const row=await api(demo?"lab-demo":"lab-send",request);
     labRows.push(row);
+    for(const id of request.photos){attached.delete(id);const box=$(id);if(box)box.checked=false;}
     if(!demo) $("promptText").value="";
     if(JSON.stringify(request.params)===JSON.stringify(snapshot()) && $("code").value===project.code.replace(/\r\n?/g,"\n") && !busy){
       activate(labRows.length);
@@ -2024,3 +2026,75 @@ $("demoRun").onclick=()=>requestRevision(true);
 $("submitTurn").onclick=()=>requestRevision(false);
 
 load("init");
+
+const attached=new Set(), seenPhotos=new Set();
+let photoEpoch=0, pairTimer, pairUntil=0, readingEpoch;
+function resetPhotos(){
+  ++photoEpoch;
+  clearInterval(pairTimer);
+  pairUntil=0;
+  attached.clear();seenPhotos.clear();
+  $("photos").replaceChildren();
+  $("pairBox").close();$("editBox").close();
+  refreshPhotos().catch(e=>msg(e.message));
+}
+async function refreshPhotos(){
+  const epoch=photoEpoch;
+  if(readingEpoch===epoch)return;
+  readingEpoch=epoch;
+  try{
+    for(const id of await api("lab-photos")){
+      if(epoch!==photoEpoch)return;
+      if(seenPhotos.has(id))continue;
+      const photo=await api("lab-photo",{id});
+      if(epoch!==photoEpoch)return;
+      seenPhotos.add(id);
+      $("pairBox").close();
+      const cell=add($("photos"),"div","");
+      cell.style.cssText="display:flex;align-items:center;gap:3px";
+      const box=add(cell,"input","");
+      box.type="checkbox"; box.id=id;box.title="Attach to next message";
+      box.style.cssText="width:16px;height:16px;accent-color:#ed5446";
+      box.onchange=()=>{
+        if(box.checked&&attached.size>=6){box.checked=false;msg("Select up to six photos");}
+        if(box.checked)attached.add(id);else attached.delete(id);
+      };
+      const img=add(cell,"img","");
+      img.src=photo.thumb; img.alt="Edit photo";img.title=photo.note||"Edit photo";
+      img.style.cssText="width:62px;height:50px;object-fit:cover;cursor:pointer;border-radius:4px";
+      img.onclick=async()=>{
+        const data=await api("lab-photo",{id});
+        if(epoch!==photoEpoch)return;
+        const frame=$("editorPhoto");
+        frame.onload=()=>frame.contentWindow.postMessage(data,location.origin);
+        frame.src="/capture.html";$("editBox").showModal();
+      };
+    }
+  }finally{if(readingEpoch===epoch)readingEpoch=null;}
+}
+$("pair").onclick=async()=>{
+  if(Date.now()<pairUntil)return $("pairBox").showModal();
+  const epoch=photoEpoch;
+  try{
+    const {url}=await api("lab-pair");
+    if(epoch!==photoEpoch)return;
+    const qr=qrcode(0,"M");qr.addData(url);qr.make();
+    $("qr").innerHTML=qr.createImgTag(6,24);
+    $("qr").style.cssText="background:white;text-align:center";
+    $("pairBox").showModal();
+    pairUntil=Date.now()+600000;
+    clearInterval(pairTimer);
+    pairTimer=setInterval(()=>{
+      if(Date.now()>pairUntil){clearInterval(pairTimer);$("pairBox").close();}
+      refreshPhotos().catch(e=>msg(e.message));
+    },1600);
+  }catch(e){msg(e.message);}
+};
+$("stopPair").onclick=async()=>{await api("lab-stop");pairUntil=0;clearInterval(pairTimer);$("pairBox").close();await refreshPhotos();};
+$("hidePair").onclick=()=>$("pairBox").close();
+$("closeEdit").onclick=()=>$("editBox").close();
+window.addEventListener("message",async e=>{
+  if(e.origin!==location.origin||e.source!==$("editorPhoto").contentWindow||!$("editBox").open)return;
+  try{await api("lab-save-photo",e.data);$("editBox").close();await refreshPhotos();}
+  catch(err){msg(err.message);}
+});

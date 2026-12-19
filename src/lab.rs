@@ -63,13 +63,26 @@ impl ServerProcess {
     fn connected(&mut self)->Result<bool>{
         Ok(self.call(2,"account/read",json!({"refreshToken":false}))?["account"]["type"]=="chatgpt")
     }
-    fn generate(&mut self,thread:&Value,v:&Value)->Result<Value>{
+    fn generate(&mut self,thread:&Value,v:&Value,dir:&std::path::Path)->Result<Value>{
+        let mut input=vec![json!({"type":"text","text":v.to_string()})];
+        let mut size=0;
+        if let Some(ids)=v["photos"].as_array(){
+            if ids.len()>6{return Err("Select up to six photos".into());}
+            for id in ids {
+                let photo=capture::read(dir,id.as_str().ok_or("Missing ID")?)?;
+                let url=photo["marked"].as_str().ok_or("Missing image")?;
+                size+=url.len();
+                if size>24000000{return Err("Select fewer photos".into());}
+                input.push(json!({"type":"text","text":format!("Reference photo {}. Notes: {}. Normalized annotations: {}",id,photo["note"],photo["marks"])}));
+                input.push(json!({"type":"image","url":url}));
+            }
+        }
         let mut opts=json!({"cwd":root().join("empty"),"approvalPolicy":"never","sandbox":"read-only",
             "developerInstructions":"You are CADAVER, an OpenSCAD editor. Never call tools, read files, or run commands. Work only from the supplied data. Return the complete self-contained OpenSCAD source and a concise note in the user's language. Keep Customizer annotations and parameters. Update defaults in the code to reflect supplied parameter values and requested changes. No imports, external files or includes."});
         let method=if thread.is_string(){opts["threadId"]=thread.clone();"thread/resume"} else {"thread/start"};
         let t=self.call(3,method,opts)?;
         let tid=t["thread"]["id"].as_str().ok_or("Missing Codex thread")?;
-        let turn=self.call(4,"turn/start",json!({"threadId":tid,"input":[{"type":"text","text":v.to_string()}],
+        let turn=self.call(4,"turn/start",json!({"threadId":tid,"input":input,
           "outputSchema":{"type":"object","properties":{"note":{"type":"string"},"code":{"type":"string"}},"required":["note","code"],"additionalProperties":false}}))?;
         let id=turn["turn"]["id"].as_str().ok_or("Missing turn ID")?;
         let mut text=String::new();
@@ -122,6 +135,7 @@ pub fn run(path:PathBuf,route:&str,v:Value)->Result<Vec<u8>>{
         return Ok(serde_json::to_vec(&json!({"connected":ServerProcess::start()?.connected()?}))?);
     }
     let dir=folder(&path)?;
+    if matches!(route,"lab-pair"|"lab-stop"|"lab-photo"|"lab-photos"|"lab-save-photo"){return capture::api(dir,route,v);}
     let rows=history(&dir)?;
     if route=="lab-history"{return Ok(serde_json::to_vec(&rows)?);}
     if route!="lab-send" && route!="lab-demo"{return Err("Unknown lab action".into());}
@@ -135,7 +149,7 @@ pub fn run(path:PathBuf,route:&str,v:Value)->Result<Vec<u8>>{
     } else {
         let mut s=ServerProcess::start()?;
         if !s.connected()? {return Err("Sign in with ChatGPT first".into());}
-        s.generate(&json!(thread),&v)?
+        s.generate(&json!(thread),&v,&dir)?
     };
     let next=answer["code"].as_str().ok_or("No SCAD returned")?;
     if next.trim().is_empty() || next.len()>120000 || ["include","import","surface","use","dxf_"].iter()

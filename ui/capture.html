@@ -1,0 +1,138 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CADAVER / Capture</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:760px;padding:18px;background:#141416;color:#f6ebda;font:16px system-ui;color-scheme:dark}
+header,section{display:flex;align-items:center;gap:8px;margin:12px 0}
+header{justify-content:space-between;font-size:21px;font-weight:650}b{color:#ff7263;font:bold 13px monospace;letter-spacing:2px}
+button,input,textarea,select,label{min-width:0;background:#252527;color:inherit;padding:11px 9px;border:1px solid #444347;border-radius:8px;font:inherit;flex:1;text-align:center}
+button,label,select{cursor:pointer}textarea{text-align:left;width:100%;resize:vertical}
+canvas{display:block;width:100%;height:39vh;object-fit:contain;background:#09090a;touch-action:none;border-radius:9px}
+small,p{font-size:13px;color:#c0b9b1}#send{background:#e94939;border:0;color:white;width:100%;font-weight:650;margin-top:10px}
+[hidden]{display:none}#pages{overflow:auto}#pages button{flex:none}#pages .active{border-color:#ff7263}
+</style>
+<header><b>CADAVER</b>Capture</header>
+<section id="sources"><label>Take photo<input hidden type="file" accept="image/*" capture="environment"></label><label>Photo library<input id="files" hidden type="file" accept="image/*" multiple></label></section>
+<p id="status">Add photos to Evidence on your PC. Only use trusted Wi-Fi.</p>
+<main hidden id="work">
+<section id="pages"></section>
+<canvas id="photo"></canvas>
+<section><select id="tool"><option value="mm">Length</option><option value="diameter">Diameter</option><option value="radius">Radius</option><option value="depth">Depth</option><option value="arrow">Arrow</option><option value="circle">Circle</option></select>
+<input id="mm" placeholder="mm" inputmode="decimal" maxlength="16"><button id="undo">Undo</button></section>
+<p>Enter the measured value in mm, then drag on the photo. Tap a line to edit its value.</p>
+<textarea id="note" rows="2" maxlength="1400" placeholder="Notes for this photo…"></textarea>
+<button id="send">Send to PC</button>
+</main>
+<script>
+const el=id=>document.getElementById(id), c=el("photo"),g=c.getContext("2d"),embedded=parent!==self;
+let queue=[],current,base,drag,selected,serial=0;
+const say=s=>el("status").textContent=s;
+el("sources").hidden=embedded;
+function draw(extra){
+ g.drawImage(base,0,0,c.width,c.height);
+ const w=c.width,h=c.height,s=Math.max(w,h)/360;
+ g.lineCap="round";
+ for(const m of [...current.marks,extra].filter(Boolean)){
+  const x=m.x*w,y=m.y*h,u=m.u*w,v=m.v*h,a=Math.atan2(v-y,u-x);
+  g.beginPath();
+  if(m.type==="circle")g.arc(x,y,Math.hypot(u-x,v-y),0,Math.PI*2);
+  else{
+   g.moveTo(x,y);g.lineTo(u,v);
+   for(const d of [-.5,.5]){
+    g.moveTo(u,v);g.lineTo(u-10*s*Math.cos(a+d),v-10*s*Math.sin(a+d));
+    if(m.type!=="arrow"){g.moveTo(x,y);g.lineTo(x+10*s*Math.cos(a+d),y+10*s*Math.sin(a+d));}
+   }
+  }
+  g.strokeStyle="#180906";g.lineWidth=4*s;g.stroke();g.strokeStyle="#ff493a";g.lineWidth=2*s;g.stroke();
+  if(m.label){
+   g.font="bold "+14*s+"px sans-serif";g.textAlign="center";
+   const l=g.measureText(m.label).width+12*s,X=Math.max(l/2,Math.min(w-l/2,(x+u)/2)),Y=Math.max(14*s,Math.min(h-13*s,(y+v)/2-15*s));
+   g.fillStyle="#211818";g.fillRect(X-l/2,Y-12*s,l,23*s);g.fillStyle="#fff0d9";g.fillText(m.label,X,Y+5*s);
+  }
+ }
+}
+async function show(q){
+ const n=++serial,img=new Image();drag=selected=null;
+ img.src=q.clean||URL.createObjectURL(q.file);
+ try{await img.decode()}catch{say("Cannot read photo. Try a JPEG.");queue=queue.filter(x=>x!==q);if(queue.length)await show(queue[0]);return}
+ finally{if(q.file)URL.revokeObjectURL(img.src)}
+ if(n!==serial)return;
+ current=q;base=img;
+ const k=Math.min(1,2048/Math.max(img.width,img.height));
+ c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+ el("work").hidden=false;el("note").value=q.note;el("pages").replaceChildren();
+ queue.forEach((item,i)=>{
+  const b=document.createElement("button");b.textContent="Photo "+(i+1);b.onclick=()=>show(item);
+  if(item===q)b.className="active";el("pages").append(b);
+ });
+ el("send").textContent=embedded?"Save a copy":"Send to PC ("+queue.length+")";
+ draw();
+}
+document.querySelectorAll('[type=file]').forEach(i=>i.onchange=()=>{
+ const items=Array.from(i.files,file=>({file,note:"",marks:[]}));
+ if(!items.length)return;
+ queue.push(...items);i.value="";show(items[0]);
+});
+el("note").oninput=e=>current.note=e.target.value;
+el("undo").onclick=()=>{current.marks.pop();selected=null;draw()};
+function position(e){
+ const r=c.getBoundingClientRect(),k=Math.min(r.width/c.width,r.height/c.height);
+ const norm=(a,b)=>Math.max(0,Math.min(1,a/(k*b)+.5));
+ return [norm(e.clientX-r.left-r.width/2,c.width),norm(e.clientY-r.top-r.height/2,c.height)];
+}
+function label(type){
+ const prefix={mm:"",radius:"R ",diameter:"Ø ",depth:"Depth "}[type];
+ if(prefix===undefined)return "";
+ const value=el("mm").value.trim().replace(",",".");
+ return /^\d*\.?\d+$/.test(value)&&Number(value)>0?prefix+value+" mm":null;
+}
+c.onpointerdown=e=>{
+ c.setPointerCapture(e.pointerId);
+ const [x,y]=position(e);selected=null;
+ drag={x,y,u:x,v:y,type:el("tool").value};
+};
+c.onpointermove=e=>{if(drag){[drag.u,drag.v]=position(e);drag.label=label(drag.type);draw(drag)}};
+c.onpointercancel=()=>{drag=null;draw()};
+c.onpointerup=e=>{
+ if(!drag)return;
+ const m=drag;drag=null;[m.u,m.v]=position(e);
+ if(Math.hypot(m.u-m.x,m.v-m.y)<.018){
+  selected=current.marks.slice().reverse().find(t=>{
+   const dx=t.u-t.x,dy=t.v-t.y,p=Math.min(1,Math.max(0,((m.x-t.x)*dx+(m.y-t.y)*dy)/(dx*dx+dy*dy)));
+   return t.label&&Math.hypot(m.x-t.x-p*dx,m.y-t.y-p*dy)<.06;
+  });
+  if(selected){el("mm").value=selected.label.match(/[\d.]+/)[0];el("mm").focus();el("mm").select()}
+ }else{
+  m.label=label(m.type);
+  if(m.label===null){selected=m;el("mm").focus();say("Enter the dimension in mm.")}
+  else current.marks.push(m);
+ }
+ draw();
+};
+el("mm").oninput=()=>{
+ if(!selected)return;
+ const value=label(selected.type);
+ if(value){selected.label=value;if(!current.marks.includes(selected))current.marks.push(selected);draw()}
+};
+if(embedded)window.onmessage=e=>{if(e.origin===location.origin&&e.source===parent){queue=[e.data];say("Evidence · edits are saved as a new copy.");show(e.data)}};
+el("send").onclick=async()=>{
+ document.body.inert=true;
+ try{
+  while(queue.length){
+   const q=queue[0];await show(q);
+   if(current!==q)throw Error("Check photos.");
+   g.drawImage(base,0,0,c.width,c.height);
+   const clean=q.clean||c.toDataURL("image/jpeg",.86);draw();
+   const t=document.createElement("canvas"),k=210/Math.max(c.width,c.height);
+   t.width=c.width*k;t.height=c.height*k;t.getContext("2d").drawImage(c,0,0,t.width,t.height);
+   const data={clean,marked:c.toDataURL("image/jpeg",.87),thumb:t.toDataURL("image/jpeg",.75),note:q.note,marks:q.marks};
+   if(embedded)return parent.postMessage(data,location.origin);
+   say("Sending to PC…");
+   const r=await fetch("/photo",{method:"POST",headers:{"X-Capture":location.hash.slice(1)},body:JSON.stringify(data)});
+   if(!r.ok)throw Error("Check the session or image size.");
+   queue.shift();
+  }
+  say("Saved to Evidence on your PC.");el("work").hidden=true;
+ }catch(e){say("Transfer failed. "+e.message+" Retry or scan a new code.")}
+ finally{document.body.inert=false}
+};
+</script></html>
