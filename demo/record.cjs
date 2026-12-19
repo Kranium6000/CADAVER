@@ -77,6 +77,18 @@ const {execFileSync}=require("node:child_process");
         throw Error("Unfinished release "+model);
       console.log("Passed",model);
       await snap(11);
+      if(index===2){
+        for(let i=1;i<=26;i++){
+          await p.evaluate(i=>{
+            const u=minJerk(i/26);
+            zoom=.95+u*1.95;
+            target.set(14*u,-34*u,28+30*u);
+            draw();
+          },i);
+          await snap();
+        }
+        await snap(32);
+      }
     }
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

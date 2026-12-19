@@ -12,6 +12,8 @@ const initial = dragGhost;
 assert.equal(initial.geometry, goal);
 assert.equal(initial.children[0].geometry.attributes.position.count, 24);
 assert.equal(initial.material.depthWrite, false);
+assert.equal(initial.children[1].material.depthFunc,T.GreaterDepth);
+assert.equal(initial.children[0].geometry,initial.children[1].geometry);
 showBaseline(goal);
 assert.equal(dragGhost, initial);
 clearBaseline();
@@ -55,7 +57,8 @@ for(const interrupt of [true,false]){
   next(95);
   assert.notDeepEqual(g.attributes.position.array,exact);
   next(140);
-  assert.equal(scene.children.length,1);
+  assert.equal(scene.children.length,2);
+  assert.ok(scene.children.some(c=>c.isPoints));
   if(interrupt) stopMotion();
   else {
     for(let i=160;i<=900 && next;i+=16) next(i);
