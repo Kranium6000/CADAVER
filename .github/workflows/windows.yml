@@ -41,6 +41,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           & .\OpenSCAD-2026.12.14-x86-64/openscad.com --backend Manifold --export-format binstl -D height=50 -o raised.stl Tray.scad
           if ($LASTEXITCODE) { exit 1 }
+          node tests/frizz.cjs
+          if ($LASTEXITCODE) { exit 1 }
           node tests/lab.cjs
           if ($LASTEXITCODE) { exit 1 }
       - uses: actions/upload-artifact@v4
@@ -50,6 +52,7 @@ jobs:
             Split.png
             Compact.png
             Capture.png
+            Frizz.png
       - shell: pwsh
         run: |
           cargo test --locked

@@ -170,49 +170,71 @@ let camera,
   points = [],
   line,
   measuring = false;
-// Pick roots by surface area, independent of tessellation density.
+// Keep the detail outside the printable geometry and stable across camera moves.
 let fibres;
-function makeFibres(g) {
-  const pos=g.attributes.position, tri=new T.Triangle(), cumulative=[];
-  let area=0, seed=19377;
-  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  for(let i=0;i<pos.count;i+=3) {
-    tri.setFromAttributeAndIndices(pos,i,i+1,i+2);
-    area+=tri.getArea();
-    cumulative.push(area);
+const rimCache=new WeakMap();
+function printRims(g){
+  if(rimCache.has(g))return rimCache.get(g);
+  const edges=new T.EdgesGeometry(g,18),pos=edges.attributes.position;
+  const span=g.boundingBox.getSize(new V()).length(), rims=[];
+  let weight=0;
+  for(let i=0;i<pos.count;i+=2){
+    const a=new V().fromBufferAttribute(pos,i),b=new V().fromBufferAttribute(pos,i+1);
+    const length=a.distanceTo(b);
+    if(!length || Math.max(a.z,b.z)<=g.boundingBox.min.z+span*1e-5)continue;
+    const slope=Math.abs(a.z-b.z)/length;
+    if(slope>.85)continue;
+    weight+=length*(1-slope*slope);
+    rims.push({a,b,weight});
   }
-  const lines=[], colors=[], span=g.boundingBox.getSize(new V()).length();
-  for(let j=0;j<Math.round(fx.hair*1.36) && area>0;j++) {
-    const pick=rand()*area;
-    let lo=0,hi=cumulative.length-1;
-    while(lo<hi) {
+  edges.dispose();
+  const result={span,rims,weight};
+  rimCache.set(g,result);
+  return result;
+}
+function makeFibres(g){
+  const {span,rims,weight}=printRims(g);
+  let seed=19377;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const vertices=[], normals=[], indices=[];
+  const count=Math.round(Math.min(136,weight/Math.min(14,span*.065))*fx.hair/100);
+  for(let j=0;j<count;j++){
+    const pick=rand()*weight;
+    let lo=0,hi=rims.length-1;
+    while(lo<hi){
       const mid=(lo+hi)>>1;
-      if(cumulative[mid]<pick) lo=mid+1; else hi=mid;
+      if(rims[mid].weight<pick)lo=mid+1;else hi=mid;
     }
-    const i=lo*3;
-    tri.setFromAttributeAndIndices(pos,i,i+1,i+2);
-    const n=tri.getNormal(new V());
-    if(n.z<-.6) continue;
-    const a=Math.sqrt(rand()), b=rand();
-    const root=tri.a.clone().multiplyScalar(1-a).addScaledVector(tri.b,a*(1-b)).addScaledVector(tri.c,a*b);
-    const tangent=new V(rand()-.5,rand()-.5,rand()-.5).cross(n).normalize();
-    const length=span*(.004+.011*rand());
-    const hue=new T.Color(rand()<.22?0xb33a28:0x30191a);
-    let last=root;
-    for(let k=1;k<=6;k++){
-      const u=k/6;
-      const tip=root.clone().addScaledVector(n,length*u*(1-.46*u))
-        .addScaledVector(tangent,length*u*u*.72);
-      tip.z-=length*u*u*.17;
-      lines.push(...last.toArray(),...tip.toArray());
-      for(const f of [u-1/6,u]) colors.push(hue.r,hue.g,hue.b,1-f*f);
-      last=tip;
+    const {a,b}=rims[lo], root=a.clone().lerp(b,rand());
+    const along=b.clone().sub(a).normalize().multiplyScalar(rand()<.5?-1:1);
+    const side=new V(along.y,-along.x,0).normalize();
+    const length=Math.min(1.25,span*.009)*(.24+.76*rand()**2);
+    const radius=Math.min(.045,span*.00036)*(.52+.48*rand());
+    const phase=rand()*Math.PI*2, drift=rand()*.65-.325, lift=.12+rand()*.23;
+    const path=[];
+    for(let k=0;k<=8;k++){
+      const t=k/8;
+      const p=root.clone().addScaledVector(along,length*t)
+        .addScaledVector(side,length*(drift*t+.082*Math.sin(8*t+phase)*Math.sin(Math.PI*t)));
+      p.z+=length*(lift*Math.sin(t*2.7)+.043*Math.sin(t*11)*t);
+      path.push(p);
     }
+    const tube=new T.TubeGeometry(new T.CatmullRomCurve3(path),10,radius,5,false);
+    const offset=vertices.length/3, {position,normal}=tube.attributes;
+    for(let i=0;i<position.count;i++){
+      const n=new V().fromBufferAttribute(normal,i);
+      const t=Math.floor(i/6)/10;
+      const p=new V().fromBufferAttribute(position,i).addScaledVector(n,-radius*t*t*.94);
+      vertices.push(p.x,p.y,p.z);normals.push(n.x,n.y,n.z);
+    }
+    for(const i of tube.index.array)indices.push(offset+i);
+    tube.dispose();
   }
   const geo=new T.BufferGeometry();
-  geo.setAttribute("position",new T.Float32BufferAttribute(lines,3));
-  geo.setAttribute("color",new T.Float32BufferAttribute(colors,4));
-  return new T.LineSegments(geo,new T.LineBasicMaterial({transparent:true,vertexColors:true,depthWrite:false}));
+  geo.setAttribute("position",new T.Float32BufferAttribute(vertices,3));
+  geo.setAttribute("normal",new T.Float32BufferAttribute(normals,3));
+  geo.setIndex(indices);
+  return new T.Mesh(geo,new T.MeshStandardMaterial({transparent:true,depthWrite:false}));
 }
 function detailLayer() {
   if(fibres && fibres.userData.owner!==mesh?.geometry) {
@@ -221,7 +243,7 @@ function detailLayer() {
     fibres.material.dispose();
     fibres=null;
   }
-  const visible=zoom>1.55 && mesh?.visible && !mesh.userData.diff && !measuring &&
+  const visible=zoom>2 && fx.hair>0 && mesh?.visible && !mesh.userData.diff && !measuring &&
     !stopMotion && !dragGhost && $("hair").checked && !$("axis").selectedIndex &&
     !$("wire").checked && !$("over").checked && !$("ghost").checked;
   if(visible && !fibres) {
@@ -231,7 +253,13 @@ function detailLayer() {
   }
   if(fibres) {
     fibres.visible=!!visible;
-    fibres.material.opacity=.83*minJerk((zoom-1.55)/.85);
+    if(visible){
+      const m=fibres.material;
+      m.color.copy(mesh.material.color);
+      m.roughness=mesh.material.roughness;
+      m.metalness=mesh.material.metalness;
+      m.opacity=.88*minJerk((zoom-2)/1.6);
+    }
   }
 }
 
@@ -666,7 +694,7 @@ const fxSpec = [
   ["force","Impact strength",100,0,175,5,"%"],
   ["stiff","Spring stiffness",100,50,180,5,"%"],
   ["damp","Damping",100,55,160,5,"%"],
-  ["hair","Hair density",50,0,100,1,"%"]
+  ["hair","Frizz density",50,0,100,1,"%"]
 ];
 const fx = Object.fromEntries(fxSpec.map(([id,,v])=>[id,v]));
 function minJerk(t) {
