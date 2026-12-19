@@ -10,9 +10,10 @@ const fs=require("fs"), assert=require("node:assert/strict");
     p.on("pageerror",console.error);
     await p.route("http://127.0.0.1/**",route=>{
       const r=route.request(), key=new URL(r.url()).pathname.slice(1);
-      if(["","app.js","three.js"].includes(key)) return route.fulfill({path:"ui/"+(key==="three.js"?"three.min.js":key||"index.html")});
+      if(["","app.js","three.js","qr.js","capture.html"].includes(key)) return route.fulfill({path:"ui/"+(key==="three.js"?"three.min.js":key||"index.html")});
       if(key==="portrait.png") return route.fulfill({contentType:"image/png",body:ico.subarray(ico.readUInt32LE(18),ico.readUInt32LE(18)+ico.readUInt32LE(14))});
       if(key==="init") return route.fulfill({json:{name:"Tray",code,variants:{}}});
+      if(key==="lab-photos") return route.fulfill({json:[]});
       if(key==="lab-history") return route.fulfill({json:rows});
       if(key==="lab-demo") {
         rows.push({index:1,request:r.postDataJSON(),note:"Offline demo · Raised the tray from 30 to 50 mm. The lid is unchanged.",code:code.replace("height = 30;","height = 50;")});
@@ -42,14 +43,15 @@ const fs=require("fs"), assert=require("node:assert/strict");
       $("promptText").value="Round this corner a little more. Keep the lid flush.";
     });
     await p.waitForTimeout(1100);
-    await p.screenshot({path:"Split.png"});
+    await p.screenshot({path:"Compact.png"});
     await p.click("#layout");
     await p.waitForTimeout(400);
-    await p.screenshot({path:"Compact.png"});
+    await p.screenshot({path:"Split.png"});
     await p.click("#revisions button:first-child");
     await p.waitForFunction("!busy && params.height===30");
     await p.reload();
     await p.waitForFunction("!busy && labRows.length===1");
     assert.equal(await p.locator("#revisions button").count(),2);
+  await require("./capture.cjs")(browser,await p.locator("#view").screenshot());
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

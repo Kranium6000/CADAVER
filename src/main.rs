@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod lab;
+mod capture;
 use serde_json::{json, Value};
 use std::{
     collections::hash_map::RandomState,
@@ -134,6 +135,7 @@ impl Project {
                 }
                 let effects = fs::read(effects_path()).ok()
                     .and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
+                capture::close();
                 self.path = p;
                 self.last = None;
                 Ok(serde_json::to_vec(
@@ -459,6 +461,8 @@ fn main() -> Result<()> {
                 "text/html; charset=utf-8",
                 include_bytes!("../ui/index.html").to_vec(),
             ),
+            "capture.html" => ("text/html; charset=utf-8",include_bytes!("../ui/capture.html").to_vec()),
+            "qr.js" => ("text/javascript",include_bytes!("../ui/qr.js").to_vec()),
             "app.js" => ("text/javascript", include_bytes!("../ui/app.js").to_vec()),
             "three.js" => (
                 "text/javascript",
@@ -511,7 +515,7 @@ fn main() -> Result<()> {
                 .with_status_code(status)
                 .with_header(Header::from_bytes("Content-Type", mime).unwrap())
                 .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
-                .with_header(Header::from_bytes("X-Frame-Options", "DENY").unwrap()),
+                .with_header(Header::from_bytes("X-Frame-Options", "SAMEORIGIN").unwrap()),
         );
     }
     Ok(())

@@ -359,6 +359,7 @@ body.noChat #chat{display:none}
 body.noChat aside{display:block}
 @media(max-width:1100px){body:not(.noChat) main{grid-template-columns:1fr 310px}body:not(.noChat) aside{display:none}#chat{grid-column:2;grid-row:1}#view{grid-column:1;grid-row:1}#layout{display:none}}
   </style>
+  <body class="compact">
   <header>
     <div class="portrait"><img src="/portrait.png" alt="" /></div>
     <svg class="wordmark" viewBox="0 0 166 26" role="img" aria-label="CADAVER" fill="currentColor" fill-rule="evenodd">
@@ -393,16 +394,18 @@ body.noChat aside{display:block}
     <button id="install" hidden>Update &amp; Restart</button>
   </dialog>
   <main><section id="chat">
-  <div class="labTop"><span>CADAVER &nbsp; / &nbsp; LAB</span><button id="layout">Compact</button></div>
+  <div class="labTop"><span>CADAVER &nbsp; / &nbsp; LAB</span><button id="layout">Split</button></div>
   <h2 id="projectName">Project</h2>
   <div class="labTop"><button id="login">Sign in with ChatGPT</button><button id="verify">Check</button></div>
   <div id="connection">Local project</div>
-  <div id="revisions"></div>
+  <div class="labTop"><span>Remains</span></div><div id="revisions"></div>
   <div id="messages"></div>
+  <div class="labTop"><span>Evidence</span><button id="pair">Capture</button></div>
+  <div id="photos" style="display:flex;gap:8px;overflow:auto;flex:none"></div>
   <div id="composer">
     <button id="pickPoint">＋ Pick a point</button>
     <textarea id="promptText" placeholder="What should change?" maxlength="5000"></textarea>
-    <small>Send shares this message, SCAD source, parameters and selected point with Codex.</small>
+    <small>Send shares this message, SCAD source, parameters and selected point and checked photos with Codex.</small>
     <div class="labTop"><button id="demoRun">Try offline</button><button id="submitTurn">Send ↗</button></div>
   </div>
 </section>
@@ -509,5 +512,10 @@ body.noChat aside{display:block}
     ><span id="dims"></span>
   </footer>
   <script src="three.js"></script>
+  <dialog id="pairBox" style="background:#19191b;color:ivory;width:335px;border:1px solid #555;border-radius:12px">
+  <h2>Capture</h2><div id="qr"></div><p>Scan on the same trusted Wi-Fi. Local HTTP is unencrypted. Anyone with this link can upload for 10 minutes or 24 photos.</p>
+  <button id="stopPair">Stop</button> <button id="hidePair">Hide</button></dialog>
+  <dialog id="editBox" style="background:#19191b;border:0"><button id="closeEdit">Close</button><br><iframe id="editorPhoto" style="width:60vw;height:78vh;border:0"></iframe></dialog>
+  <script src="qr.js"></script>
   <script src="app.js"></script>
 </html>
